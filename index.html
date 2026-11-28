@@ -147,11 +147,12 @@ label{display:block;font-size:13px;font-weight:700;margin-bottom:5px}
     <div class="top-in">
       <div class="brand"><span class="mark">ل</span><div>ليدز<small>إدارة حالات العملاء</small></div></div>
       <div class="top-actions">
-        <button class="btn btn-ghost" id="btnImport">استيراد CSV</button>
+        <button class="btn btn-ghost" id="btnImport">استيراد ملف</button>
         <button class="btn btn-primary" id="btnAdd">+ حالة جديدة</button>
         <button class="btn btn-ghost" id="btnMenu">المزيد</button>
       </div>
       <div class="menu" id="menu">
+        <button id="mExportXlsx">تصدير Excel (xlsx)</button>
         <button id="mExportCsv">تصدير الحالات CSV</button>
         <button id="mExportJson">نسخة احتياطية JSON</button>
         <button id="mDemo">تحميل حالات تجريبية</button>
@@ -177,7 +178,7 @@ label{display:block;font-size:13px;font-weight:700;margin-bottom:5px}
     </div>
     <div id="empty" class="empty" style="display:none">
       <h2>ما فيه حالات بعد</h2>
-      <p>استورد ملف الليدز (CSV) اللي فيه: اسم النشاط، رقم الجوال، التقييم، عدد المراجعات، نوع النشاط، ورابط الخريطة. الملف يبقى في متصفحك فقط.</p>
+      <p>استورد ملف الليدز (CSV أو Excel) اللي فيه: اسم النشاط، رقم الجوال، التقييم، عدد المراجعات، نوع النشاط، ورابط الخريطة. الملف يبقى في متصفحك فقط.</p>
       <div class="row">
         <button class="btn btn-primary" id="btnImport2">استيراد ملف CSV</button>
         <button class="btn btn-ghost" id="btnAdd2">إضافة حالة يدويًا</button>
@@ -300,8 +301,7 @@ function mapRows(rows){
   return {leads: out, header: hasHeader, cols: use};
 }
 function keyOf(l){ return (intlPhone(l.phone)||'') + '|' + String(l.mapsUrl||'').toLowerCase() + '|' + String(l.name||'').toLowerCase(); }
-function importText(text){
-  var parsed = mapRows(parseCSV(text)).leads;
+function insertParsed(parsed){
   var added=0, dup=0;
   var seen = {};
   state.leads.forEach(function(l){ seen[keyOf(l)] = 1; });
@@ -318,6 +318,38 @@ function importText(text){
   });
   save();
   return {added:added, dup:dup, total:parsed.length};
+}
+function importText(text){
+  return insertParsed(mapRows(parseCSV(text)).leads);
+}
+
+/* ---------- Excel ---------- */
+var XLSX_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+function loadXLSX(){
+  if(window.XLSX) return Promise.resolve(window.XLSX);
+  if(window.__xlsxPromise) return window.__xlsxPromise;
+  window.__xlsxPromise = new Promise(function(res, rej){
+    var s = document.createElement('script');
+    s.src = XLSX_URL;
+    s.onload = function(){ if(window.XLSX) res(window.XLSX); else rej(new Error('no XLSX')); };
+    s.onerror = function(){ window.__xlsxPromise = null; rej(new Error('xlsx load failed')); };
+    document.head.appendChild(s);
+  });
+  return window.__xlsxPromise;
+}
+function readFileRows(file){
+  var name = String(file.name||'').toLowerCase();
+  if(/\.(xlsx|xls)$/.test(name)){
+    return loadXLSX().then(function(XLSX){
+      return file.arrayBuffer().then(function(buf){
+        var wb = XLSX.read(buf, {type:'array'});
+        var ws = wb.Sheets[wb.SheetNames[0]];
+        var rows = XLSX.utils.sheet_to_json(ws, {header:1, raw:false, defval:''});
+        return rows.filter(function(r){ return r.some(function(v){ return String(v).trim()!==''; }); });
+      });
+    });
+  }
+  return file.text().then(function(t){ return parseCSV(t); });
 }
 
 /* ---------- render ---------- */
@@ -495,9 +527,9 @@ function importModal(){
   openModal(
     '<div class="modal-head"><h3 style="flex:1;font-size:18px">استيراد ملف الليدز</h3><button class="icon-btn" data-close-modal="1">✕</button></div>'+
     '<div class="modal-body">'+
-      '<div class="drop" id="drop"><b>اسحب ملف CSV هنا أو اختر ملف</b>'+
-      '<small>الأعمدة: اسم النشاط، رقم الجوال، التقييم، عدد المراجعات، نوع النشاط، رابط الخريطة</small>'+
-      '<div style="margin-top:12px"><input type="file" id="fileInput" accept=".csv,text/csv" style="display:none">'+
+      '<div class="drop" id="drop"><b>اسحب ملف Excel أو CSV هنا أو اختر ملف</b>'+
+      '<small>يقبل xlsx و csv · الأعمدة: اسم النشاط، رقم الجوال، التقييم، عدد المراجعات، نوع النشاط، رابط الخريطة</small>'+
+      '<div style="margin-top:12px"><input type="file" id="fileInput" accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none">'+
       '<button class="btn btn-soft" id="pickFile">اختيار ملف</button></div></div>'+
       '<div><label style="margin-bottom:6px">أو الصق محتوى CSV</label>'+
       '<textarea class="paste" id="pasteBox" placeholder="name,phone,rating,reviews,type,maps"></textarea></div>'+
@@ -508,22 +540,43 @@ function importModal(){
     '<button class="btn btn-primary" id="doImport">استيراد</button></div>'
   );
   var fi = $('#fileInput');
+  var pending = null;
   $('#pickFile').onclick = function(){ fi.click(); };
-  fi.onchange = function(){ var f=fi.files[0]; if(f) f.text().then(function(t){ $('#pasteBox').value = t; }); };
+  fi.onchange = function(){
+    var f = fi.files[0]; if(!f) return;
+    var box = $('#importResult');
+    box.classList.add('on'); box.textContent = 'جاري قراءة الملف…';
+    readFileRows(f).then(function(rows){
+      pending = rows;
+      box.textContent = 'الملف جاهز: ' + Math.max(rows.length-1,0) + ' صف تقريبًا. اضغط استيراد.';
+    }).catch(function(){
+      box.textContent = 'تعذّر قراءة ملف الإكسل. جرّب تحويله إلى CSV، أو أعد المحاولة مع اتصال إنترنت.';
+    });
+  };
   var drop = $('#drop');
   ['dragenter','dragover'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.add('hot'); }); });
   ['dragleave','drop'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.remove('hot'); }); });
   drop.addEventListener('drop', function(e){
     var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if(f) f.text().then(function(t){ $('#pasteBox').value = t; });
+    if(!f) return;
+    var box = $('#importResult');
+    box.classList.add('on'); box.textContent = 'جاري قراءة الملف…';
+    readFileRows(f).then(function(rows){
+      pending = rows;
+      box.textContent = 'الملف جاهز: ' + Math.max(rows.length-1,0) + ' صف تقريبًا. اضغط استيراد.';
+    }).catch(function(){
+      box.textContent = 'تعذّر قراءة الملف. جرّب CSV أو أعد المحاولة.';
+    });
   });
   $('#doImport').onclick = function(){
     var txt = $('#pasteBox').value.trim();
-    if(!txt){ toast('اختر ملف أو الصق المحتوى'); return; }
-    var r = importText(txt);
+    var rows = pending || (txt ? parseCSV(txt) : null);
+    if(!rows){ toast('اختر ملف أو الصق المحتوى'); return; }
+    var r = insertParsed(mapRows(rows).leads);
     var box = $('#importResult');
     box.classList.add('on');
     box.textContent = 'تم استيراد '+r.added+' حالة'+(r.dup?' · تجاهلنا '+r.dup+' مكررة':'')+' · إجمالي الصفوف '+r.total;
+    pending = null;
     renderAll();
     toast('أُضيفت '+r.added+' حالة');
   };
@@ -581,12 +634,16 @@ function delLead(id){
   save(); closeDrawer(); renderAll(); toast('حُذفت الحالة');
 }
 
-function exportCSV(){
+function exportRows(){
   var rows = [['اسم النشاط','رقم الجوال','التقييم','عدد المراجعات','نوع النشاط','رابط الخريطة','المرحلة','آخر ملاحظة']];
   state.leads.forEach(function(l){
     var n = (l.notes||[]).slice(-1)[0];
     rows.push([l.name, fmtPhone(l.phone), (l.rating==null?'':l.rating), (l.reviews==null?'':l.reviews), l.type||'', l.mapsUrl||'', stageOf(l.stage).label, n?n.text:'']);
   });
+  return rows;
+}
+function exportCSV(){
+  var rows = exportRows();
   var csv = '\uFEFF' + rows.map(function(r){
     return r.map(function(v){
       var s = String(v==null?'':v);
@@ -594,6 +651,15 @@ function exportCSV(){
     }).join(',');
   }).join('\r\n');
   download(csv, 'leads-'+new Date().toISOString().slice(0,10)+'.csv', 'text/csv;charset=utf-8');
+}
+function exportXLSX(){
+  loadXLSX().then(function(XLSX){
+    var ws = XLSX.utils.aoa_to_sheet(exportRows());
+    ws['!cols'] = [{wch:28},{wch:16},{wch:10},{wch:14},{wch:18},{wch:46},{wch:14},{wch:40}];
+    var wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'الحالات');
+    XLSX.writeFile(wb, 'leads-'+new Date().toISOString().slice(0,10)+'.xlsx');
+  }).catch(function(){ toast('تعذر تحميل مكتبة الإكسل — استخدم تصدير CSV'); });
 }
 function exportJSON(){
   download(JSON.stringify({exportedAt:new Date().toISOString(), leads:state.leads}, null, 2), 'leads-backup.json', 'application/json');
@@ -652,6 +718,7 @@ document.addEventListener('click', function(e){
   if(t.closest('#saveLead')){ saveLead(); return; }
   if(t.id==='btnAdd'||t.id==='btnAdd2'){ leadForm(null); return; }
   if(t.id==='btnImport'||t.id==='btnImport2'){ importModal(); return; }
+  if(t.id==='mExportXlsx'){ exportXLSX(); $('#menu').classList.remove('on'); return; }
   if(t.id==='mExportCsv'){ exportCSV(); $('#menu').classList.remove('on'); return; }
   if(t.id==='mExportJson'){ exportJSON(); $('#menu').classList.remove('on'); return; }
   if(t.id==='mDemo'){ seedDemo(); $('#menu').classList.remove('on'); return; }
