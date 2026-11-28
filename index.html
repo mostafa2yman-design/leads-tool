@@ -203,7 +203,8 @@ var STAGES = [
   {k:'won',       label:'عميل',       color:'#059669'},
   {k:'lost',      label:'مرفوض',      color:'#e11d48'}
 ];
-var KEY = 'leads.v1';
+var KEY = 'm2y.leads-tool.v1';
+var LEGACY_KEY = 'leads.v1';
 function $(s,r){ return (r||document).querySelector(s); }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 function uid(){ return 'l'+Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
@@ -212,7 +213,14 @@ function stageOf(k){ for(var i=0;i<STAGES.length;i++){ if(STAGES[i].k===k) retur
 var state = { leads: [], q:'', stage:'all', type:'all', sort:'recent', open:null };
 
 function load(){
-  try{ var raw = localStorage.getItem(KEY); if(raw){ var d = JSON.parse(raw); if(d && Array.isArray(d.leads)) state.leads = d.leads; } }catch(e){}
+  try{
+    var raw = localStorage.getItem(KEY);
+    if(!raw){
+      var legacy = localStorage.getItem(LEGACY_KEY);
+      if(legacy){ raw = legacy; try{ localStorage.setItem(KEY, legacy); }catch(e2){} }
+    }
+    if(raw){ var d = JSON.parse(raw); if(d && Array.isArray(d.leads)) state.leads = d.leads; }
+  }catch(e){}
 }
 function save(){
   try{ localStorage.setItem(KEY, JSON.stringify({leads:state.leads})); }catch(e){ toast('تعذّر الحفظ في المتصفح'); }
@@ -323,18 +331,103 @@ function importText(text){
   return insertParsed(mapRows(parseCSV(text)).leads);
 }
 
+/* ---------- JSON backup restore ---------- */
+function looksJson(t){ t = String(t||'').replace(/^\uFEFF/,'').trim(); return t.charAt(0)==='{' || t.charAt(0)==='['; }
+function normLead(x){
+  if(!x || typeof x!=='object') return null;
+  var name = String(x.name==null?'':x.name).trim();
+  var phone = String(x.phone==null?'':x.phone).trim();
+  var mapsUrl = String(x.mapsUrl==null?'':x.mapsUrl).trim();
+  if(!name && !phone && !mapsUrl) return null;
+  var stage = String(x.stage||'new'), ok = false;
+  for(var i=0;i<STAGES.length;i++){ if(STAGES[i].k===stage) ok = true; }
+  if(!ok) stage = 'new';
+  var notes = [];
+  if(Array.isArray(x.notes)){
+    for(var j=0;j<x.notes.length;j++){
+      var n = x.notes[j];
+      if(!n) continue;
+      var txt = String(typeof n==='object' ? (n.text==null?'':n.text) : n).trim();
+      if(!txt) continue;
+      notes.push({
+        id: (n && typeof n==='object' && n.id) ? String(n.id) : uid(),
+        text: txt,
+        at: (n && typeof n==='object' && n.at) ? String(n.at) : new Date().toISOString()
+      });
+    }
+  }
+  return {
+    id: x.id ? String(x.id) : uid(),
+    name: name || '(بدون اسم)',
+    phone: phone,
+    rating: (x.rating==null || x.rating==='') ? null : num(x.rating),
+    reviews: (x.reviews==null || x.reviews==='') ? null : num(x.reviews),
+    type: String(x.type==null?'':x.type),
+    mapsUrl: mapsUrl,
+    stage: stage,
+    notes: notes,
+    createdAt: x.createdAt ? String(x.createdAt) : new Date().toISOString(),
+    updatedAt: x.updatedAt ? String(x.updatedAt) : new Date().toISOString()
+  };
+}
+function parseBackup(text){
+  var d;
+  try{ d = JSON.parse(String(text||'').replace(/^\uFEFF/,'')); }catch(e){ throw new Error('json'); }
+  var arr = null;
+  if(Array.isArray(d)) arr = d;
+  else if(d && Array.isArray(d.leads)) arr = d.leads;
+  else if(d && Array.isArray(d.data)) arr = d.data;
+  if(!arr) throw new Error('format');
+  var out = [], skipped = 0;
+  for(var i=0;i<arr.length;i++){ var l = normLead(arr[i]); if(l) out.push(l); else skipped++; }
+  return {leads: out, skipped: skipped, exportedAt: (d && d.exportedAt) || null};
+}
+function restoreBackup(leads, mode){
+  if(mode==='replace'){
+    var seenId = {}, fresh = [];
+    leads.forEach(function(l){
+      var id = l.id;
+      while(seenId[id]) id = uid();
+      seenId[id] = 1; l.id = id;
+      fresh.push(l);
+    });
+    state.leads = fresh;
+    save();
+    return {mode:'replace', added:fresh.length, dup:0};
+  }
+  var seen = {}, ids = {};
+  state.leads.forEach(function(l){ seen[keyOf(l)] = 1; ids[l.id] = 1; });
+  var added = 0, dup = 0;
+  leads.forEach(function(l){
+    if(seen[keyOf(l)]){ dup++; return; }
+    seen[keyOf(l)] = 1;
+    var id = l.id;
+    while(ids[id]) id = uid();
+    ids[id] = 1; l.id = id;
+    state.leads.push(l); added++;
+  });
+  save();
+  return {mode:'merge', added:added, dup:dup};
+}
+
 /* ---------- Excel ---------- */
 var XLSX_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+var XLSX_LOCAL = 'vendor/xlsx.full.min.js';
+function loadScript(src){
+  return new Promise(function(res, rej){
+    var s = document.createElement('script');
+    s.src = src;
+    s.onload = function(){ if(window.XLSX) res(window.XLSX); else rej(new Error('no XLSX')); };
+    s.onerror = function(){ rej(new Error('xlsx load failed')); };
+    document.head.appendChild(s);
+  });
+}
 function loadXLSX(){
   if(window.XLSX) return Promise.resolve(window.XLSX);
   if(window.__xlsxPromise) return window.__xlsxPromise;
-  window.__xlsxPromise = new Promise(function(res, rej){
-    var s = document.createElement('script');
-    s.src = XLSX_URL;
-    s.onload = function(){ if(window.XLSX) res(window.XLSX); else rej(new Error('no XLSX')); };
-    s.onerror = function(){ window.__xlsxPromise = null; rej(new Error('xlsx load failed')); };
-    document.head.appendChild(s);
-  });
+  window.__xlsxPromise = loadScript(XLSX_LOCAL)
+    .catch(function(){ return loadScript(XLSX_URL); })
+    .catch(function(e){ window.__xlsxPromise = null; throw e; });
   return window.__xlsxPromise;
 }
 function readFileRows(file){
@@ -350,6 +443,14 @@ function readFileRows(file){
     });
   }
   return file.text().then(function(t){ return parseCSV(t); });
+}
+function readImportFile(file){
+  var name = String(file.name||'').toLowerCase();
+  var isJson = /\.json$/.test(name) || String(file.type||'').toLowerCase().indexOf('json') !== -1;
+  if(isJson){
+    return file.text().then(function(t){ return {kind:'backup', backup: parseBackup(t)}; });
+  }
+  return readFileRows(file).then(function(rows){ return {kind:'rows', rows: rows}; });
 }
 
 /* ---------- render ---------- */
@@ -527,53 +628,94 @@ function importModal(){
   openModal(
     '<div class="modal-head"><h3 style="flex:1;font-size:18px">استيراد ملف الليدز</h3><button class="icon-btn" data-close-modal="1">✕</button></div>'+
     '<div class="modal-body">'+
-      '<div class="drop" id="drop"><b>اسحب ملف Excel أو CSV هنا أو اختر ملف</b>'+
-      '<small>يقبل xlsx و csv · الأعمدة: اسم النشاط، رقم الجوال، التقييم، عدد المراجعات، نوع النشاط، رابط الخريطة</small>'+
-      '<div style="margin-top:12px"><input type="file" id="fileInput" accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none">'+
+      '<div class="drop" id="drop"><b>اسحب ملف Excel أو CSV أو نسخة JSON هنا أو اختر ملف</b>'+
+      '<small>يقبل xlsx و csv و json · استعادة نسخة JSON تحافظ على المراحل والملاحظات · الأعمدة: اسم النشاط، رقم الجوال، التقييم، عدد المراجعات، نوع النشاط، رابط الخريطة</small>'+
+      '<div style="margin-top:12px"><input type="file" id="fileInput" accept=".csv,.xlsx,.xls,.json,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none">'+
       '<button class="btn btn-soft" id="pickFile">اختيار ملف</button></div></div>'+
       '<div><label style="margin-bottom:6px">أو الصق محتوى CSV</label>'+
       '<textarea class="paste" id="pasteBox" placeholder="name,phone,rating,reviews,type,maps"></textarea></div>'+
+      '<div id="restoreBox" style="display:none;margin-top:12px;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px">'+
+        '<b style="font-size:13px">استعادة نسخة احتياطية</b>'+
+        '<div id="restoreInfo" style="font-size:12px;color:#475569;margin:4px 0 8px"></div>'+
+        '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:6px"><input type="radio" name="restoreMode" value="merge" checked> دمج مع الحالات الحالية (يتجاهل الموجود)</label>'+
+        '<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="radio" name="restoreMode" value="replace"> استبدال كل الحالات الحالية</label>'+
+      '</div>'+
       '<div class="result" id="importResult"></div>'+
-      '<p class="hint">الملف يبقى في متصفحك ولا يُرفع لأي مكان. الاستيراد يضيف الجديد ويتجاهل المكرر.</p>'+
+      '<p class="hint">الملف يبقى في متصفحك ولا يُرفع لأي مكان. الاستيراد يضيف الجديد ويتجاهل المكرر، والنسخة الاحتياطية تُستعاد بالدمج أو بالاستبدال.</p>'+
     '</div>'+
     '<div class="modal-foot"><button class="btn btn-ghost" data-close-modal="1">إغلاق</button>'+
     '<button class="btn btn-primary" id="doImport">استيراد</button></div>'
   );
   var fi = $('#fileInput');
-  var pending = null;
-  $('#pickFile').onclick = function(){ fi.click(); };
-  fi.onchange = function(){
-    var f = fi.files[0]; if(!f) return;
+  var pending = null, pendingBackup = null;
+  function showBackup(b){
+    var box = $('#importResult'), rb = $('#restoreBox');
+    rb.style.display = 'block';
+    var when = b.exportedAt ? new Date(b.exportedAt) : null;
+    var line = 'نسخة احتياطية: ' + b.leads.length + ' حالة';
+    if(b.skipped) line += ' · تجاهلنا ' + b.skipped + ' عنصر غير صالح';
+    if(when && !isNaN(when)) line += ' · بتاريخ ' + when.toLocaleDateString('ar-EG', {day:'numeric', month:'short', year:'numeric'});
+    $('#restoreInfo').textContent = line;
+    box.classList.add('on');
+    box.textContent = 'جاهز للاستعادة. اختر دمج أو استبدال ثم اضغط استعادة.';
+    var btn = $('#doImport'); if(btn) btn.textContent = 'استعادة النسخة';
+  }
+  function resetRestore(){
+    pendingBackup = null;
+    var rb = $('#restoreBox'); if(rb) rb.style.display = 'none';
+    var btn = $('#doImport'); if(btn) btn.textContent = 'استيراد';
+  }
+  function handleFile(f){
+    if(!f) return;
     var box = $('#importResult');
     box.classList.add('on'); box.textContent = 'جاري قراءة الملف…';
-    readFileRows(f).then(function(rows){
-      pending = rows;
-      box.textContent = 'الملف جاهز: ' + Math.max(rows.length-1,0) + ' صف تقريبًا. اضغط استيراد.';
+    readImportFile(f).then(function(r){
+      if(r.kind === 'backup'){
+        pending = null; pendingBackup = r.backup; showBackup(r.backup);
+      } else {
+        resetRestore(); pending = r.rows;
+        box.textContent = 'الملف جاهز: ' + Math.max(r.rows.length-1,0) + ' صف تقريبًا. اضغط استيراد.';
+      }
     }).catch(function(){
-      box.textContent = 'تعذّر قراءة ملف الإكسل. جرّب تحويله إلى CSV، أو أعد المحاولة مع اتصال إنترنت.';
+      pending = null; resetRestore();
+      box.textContent = 'تعذّر قراءة الملف. لو إكسل جرّب تحويله إلى CSV، ولو نسخة JSON اتأكد إنها الملف اللي صدّرته من الأداة.';
     });
-  };
+  }
+  $('#pickFile').onclick = function(){ fi.click(); };
+  fi.onchange = function(){ handleFile(fi.files[0]); };
   var drop = $('#drop');
   ['dragenter','dragover'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.add('hot'); }); });
   ['dragleave','drop'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.remove('hot'); }); });
   drop.addEventListener('drop', function(e){
     var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if(!f) return;
-    var box = $('#importResult');
-    box.classList.add('on'); box.textContent = 'جاري قراءة الملف…';
-    readFileRows(f).then(function(rows){
-      pending = rows;
-      box.textContent = 'الملف جاهز: ' + Math.max(rows.length-1,0) + ' صف تقريبًا. اضغط استيراد.';
-    }).catch(function(){
-      box.textContent = 'تعذّر قراءة الملف. جرّب CSV أو أعد المحاولة.';
-    });
+    handleFile(f);
   });
   $('#doImport').onclick = function(){
+    var box = $('#importResult');
+    if(pendingBackup){
+      var picked = document.querySelector('input[name="restoreMode"]:checked');
+      var mode = picked ? picked.value : 'merge';
+      if(mode === 'replace' && state.leads.length && !confirm('استبدال كل الحالات الحالية (' + state.leads.length + ') بمحتوى النسخة الاحتياطية؟')) return;
+      var rr = restoreBackup(pendingBackup.leads, mode);
+      renderAll();
+      box.classList.add('on');
+      box.textContent = (mode === 'replace')
+        ? ('تم الاستبدال: ' + rr.added + ' حالة من النسخة الاحتياطية')
+        : ('تمت الاستعادة: أُضيفت ' + rr.added + ' حالة' + (rr.dup ? (' · تجاهلنا ' + rr.dup + ' موجودة') : ''));
+      toast((mode === 'replace') ? 'تم استبدال الحالات من النسخة الاحتياطية' : ('أُضيفت ' + rr.added + ' حالة من النسخة الاحتياطية'));
+      pendingBackup = null;
+      setTimeout(closeModal, 1200);
+      return;
+    }
     var txt = $('#pasteBox').value.trim();
+    if(!pending && txt && looksJson(txt)){
+      try{ var b = parseBackup(txt); pendingBackup = b; showBackup(b); }
+      catch(e){ toast('ملف JSON غير صالح'); }
+      return;
+    }
     var rows = pending || (txt ? parseCSV(txt) : null);
     if(!rows){ toast('اختر ملف أو الصق المحتوى'); return; }
     var r = insertParsed(mapRows(rows).leads);
-    var box = $('#importResult');
     box.classList.add('on');
     box.textContent = 'تم استيراد '+r.added+' حالة'+(r.dup?' · تجاهلنا '+r.dup+' مكررة':'')+' · إجمالي الصفوف '+r.total;
     pending = null;
@@ -663,7 +805,7 @@ function exportXLSX(){
   }).catch(function(){ toast('تعذر تحميل مكتبة الإكسل — استخدم تصدير CSV'); });
 }
 function exportJSON(){
-  download(JSON.stringify({exportedAt:new Date().toISOString(), leads:state.leads}, null, 2), 'leads-backup.json', 'application/json');
+  download(JSON.stringify({app:'leads-tool', schema:1, exportedAt:new Date().toISOString(), leads:state.leads}, null, 2), 'leads-backup.json', 'application/json');
 }
 function download(text, name, type){
   var blob = new Blob([text], {type:type});
