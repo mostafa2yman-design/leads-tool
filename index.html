@@ -297,35 +297,55 @@ function mapRows(rows){
     rating: findCol(first, HEADER_MAP.rating),
     reviews: findCol(first, HEADER_MAP.reviews),
     type: findCol(first, HEADER_MAP.type),
-    maps: findCol(first, HEADER_MAP.maps)
+    maps: findCol(first, HEADER_MAP.maps),
+    stage: findCol(first, ['المرحلة','مرحلة الحالة','stage','status']),
+    note: findCol(first, ['آخر ملاحظة','اخر ملاحظة','ملاحظة','ملاحظات','last note','last_note','note'])
   };
   var hasHeader = cols.name>=0 || cols.phone>=0 || (cols.rating>=0 && cols.reviews>=0);
   var body = hasHeader ? rows.slice(1) : rows;
   var use = hasHeader ? cols : {name:0,phone:1,rating:2,reviews:3,type:4,maps:5};
+  var usedIdx = {};
+  Object.keys(use).forEach(function(k){ if(use[k]>=0) usedIdx[use[k]] = 1; });
+  var extraCols = [];
+  if(hasHeader){
+    for(var ci=0; ci<first.length; ci++){
+      if(!usedIdx[ci] && String(first[ci]||'').trim()) extraCols.push({i:ci, label:String(first[ci]).trim()});
+    }
+  }
   var out = body.map(function(r){
     var g = function(i){ return (i>=0 && i<r.length) ? String(r[i]||'').trim() : ''; };
-    return { name:g(use.name), phone:g(use.phone), rating:num(g(use.rating)), reviews:num(g(use.reviews)), type:g(use.type), mapsUrl:g(use.maps) };
+    var extra = {};
+    extraCols.forEach(function(c){ var v = g(c.i); if(v) extra[c.label] = v; });
+    var stageRaw = String(g(use.stage)).trim(), stageKey = '';
+    if(stageRaw){
+      STAGES.forEach(function(st){ if(st.label === stageRaw || st.k === stageRaw.toLowerCase()) stageKey = st.k; });
+    }
+    return { name:g(use.name), phone:g(use.phone), rating:num(g(use.rating)), reviews:num(g(use.reviews)), type:g(use.type), mapsUrl:g(use.maps), extra: extra, stage: stageKey, lastNote: String(g(use.note)).trim() };
   }).filter(function(l){ return l.name || l.phone || l.mapsUrl; });
-  return {leads: out, header: hasHeader, cols: use};
+  return {leads: out, header: hasHeader, cols: use, extraLabels: extraCols.map(function(c){ return c.label; })};
 }
 function keyOf(l){ return (intlPhone(l.phone)||'') + '|' + String(l.mapsUrl||'').toLowerCase() + '|' + String(l.name||'').toLowerCase(); }
 function insertParsed(parsed){
-  var added=0, dup=0;
+  var added=0, dup=0, extraKeys = {};
   var seen = {};
   state.leads.forEach(function(l){ seen[keyOf(l)] = 1; });
   parsed.forEach(function(p){
     var k = keyOf(p);
     if(seen[k]){ dup++; return; }
     seen[k] = 1;
+    var extra = (p.extra && typeof p.extra === 'object') ? p.extra : {};
+    Object.keys(extra).forEach(function(ek){ if(String(extra[ek]||'').trim()) extraKeys[ek] = 1; });
+    var notes = [];
+    if(p.lastNote) notes.push({id:uid(), text:String(p.lastNote), at:new Date().toISOString()});
     state.leads.push({
       id:uid(), name:p.name||'(بدون اسم)', phone:p.phone||'', rating:p.rating, reviews:p.reviews,
-      type:p.type||'', mapsUrl:p.mapsUrl||'', stage:'new', notes:[],
+      type:p.type||'', mapsUrl:p.mapsUrl||'', stage:(p.stage||'new'), notes:notes, extra: extra,
       createdAt:new Date().toISOString(), updatedAt:new Date().toISOString()
     });
     added++;
   });
   save();
-  return {added:added, dup:dup, total:parsed.length};
+  return {added:added, dup:dup, total:parsed.length, extraCols:Object.keys(extraKeys).length};
 }
 function importText(text){
   return insertParsed(mapRows(parseCSV(text)).leads);
@@ -356,8 +376,16 @@ function normLead(x){
       });
     }
   }
+  var extra = {};
+  if(x.extra && typeof x.extra === 'object'){
+    Object.keys(x.extra).forEach(function(k){
+      var v = x.extra[k];
+      if(v != null && String(v).trim()) extra[String(k).trim()] = String(v).trim();
+    });
+  }
   return {
     id: x.id ? String(x.id) : uid(),
+    extra: extra,
     name: name || '(بدون اسم)',
     phone: phone,
     rating: (x.rating==null || x.rating==='') ? null : num(x.rating),
@@ -485,7 +513,10 @@ function visible(){
   if(state.type!=='all') list = list.filter(function(l){ return l.type===state.type; });
   var q = state.q.trim().toLowerCase();
   if(q) list = list.filter(function(l){
-    return String(l.name||'').toLowerCase().indexOf(q)>=0 || String(l.phone||'').indexOf(q)>=0 || String(l.type||'').toLowerCase().indexOf(q)>=0;
+    var hay = String(l.name||'') + ' ' + String(l.phone||'') + ' ' + String(l.type||'');
+    var ex = l.extra || {};
+    Object.keys(ex).forEach(function(k){ hay += ' ' + String(ex[k]==null?'':ex[k]); });
+    return hay.toLowerCase().indexOf(q)>=0;
   });
   list.sort(function(a,b){
     if(state.sort==='rating') return (b.rating||0)-(a.rating||0);
@@ -501,6 +532,27 @@ function stageSelect(l){
     STAGES.map(function(s){ return '<option value="'+s.k+'" '+(l.stage===s.k?'selected':'')+'>'+s.label+'</option>'; }).join('') +
     '</select>';
 }
+function extraLinkList(l){
+  var ex = l.extra || {}, out = [];
+  Object.keys(ex).forEach(function(k){
+    var v = String(ex[k]==null?'':ex[k]).trim();
+    if(!v) return;
+    var href = '';
+    if(/^https?:\/\//i.test(v)) href = v;
+    else if(/^www\./i.test(v)) href = 'https://' + v;
+    if(href) out.push({label: k, href: href, value: v});
+  });
+  return out;
+}
+function socialChips(l){
+  var links = extraLinkList(l);
+  if(!links.length) return '';
+  var shown = links.slice(0,3).map(function(x){
+    return '<a class="chip" href="'+esc(x.href)+'" target="_blank" rel="noopener" style="text-decoration:none">'+esc(x.label)+' ↗</a>';
+  }).join('');
+  var more = links.length > 3 ? '<span class="chip">+'+(links.length-3)+'</span>' : '';
+  return '<div class="meta">'+shown+more+'</div>';
+}
 function renderGrid(){
   var list = visible(), grid = $('#grid');
   $('#empty').style.display = state.leads.length ? 'none' : 'block';
@@ -512,6 +564,7 @@ function renderGrid(){
         (l.rating!=null?'<span>★ <b>'+l.rating+'</b></span>':'')+
         (l.reviews!=null?'<span><b>'+l.reviews+'</b> مراجعة</span>':'')+'</div>' +
       '<div class="meta"><span class="phone">'+esc(fmtPhone(l.phone)||'بدون رقم')+'</span></div>' +
+      socialChips(l) +
       (last?'<div class="hint">ملاحظة: '+esc(last.text.slice(0,70))+(last.text.length>70?'…':'')+'</div>':'<div class="hint">بدون ملاحظات</div>') +
       '<div class="card-foot">'+stageSelect(l)+'<button class="btn btn-soft btn-sm" data-open="'+l.id+'">التفاصيل</button></div>' +
       '</article>';
@@ -575,6 +628,19 @@ function openLead(id){
         '<div class="fact"><span>عدد المراجعات</span><b>'+(l.reviews!=null?l.reviews:'—')+'</b></div>'+
         '<div class="fact" style="grid-column:1/-1"><span>رابط الخريطة</span><b>'+(l.mapsUrl ? '<a href="'+esc(l.mapsUrl)+'" target="_blank" rel="noopener" style="color:var(--accent)">رابط خريطة جوجل ↗</a>' : '—')+'</b></div>'+
       '</div></div>'+
+      (function(){
+        var ex = l.extra || {}, keys = Object.keys(ex).filter(function(k){ return String(ex[k]==null?'':ex[k]).trim(); });
+        if(!keys.length) return '';
+        var rowsHtml = keys.map(function(k){
+          var v = String(ex[k]).trim();
+          var href = /^https?:\/\//i.test(v) ? v : (/^www\./i.test(v) ? 'https://'+v : '');
+          var val = href
+            ? '<a href="'+esc(href)+'" target="_blank" rel="noopener" style="color:var(--accent);word-break:break-all">'+esc(v.replace(/^https?:\/\//i,'').replace(/\/$/,''))+'</a>'
+            : esc(v);
+          return '<div class="fact" style="grid-column:1/-1"><span>'+esc(k)+'</span><b style="font-weight:600">'+val+'</b></div>';
+        }).join('');
+        return '<div class="block"><h4>بيانات إضافية من الملف</h4><div class="facts">'+rowsHtml+'</div></div>';
+      })()+
       '<div class="block"><h4>الملاحظات ('+notes.length+')</h4><div class="notes">'+
         (notes.length ? notes.slice().reverse().map(function(n){ return '<div class="note">'+esc(n.text)+'<time>'+timeAgo(n.at)+'</time></div>'; }).join('') : '<span class="hint">ما فيه ملاحظات بعد.</span>')+
         '</div><div class="note-add"><textarea id="noteText" placeholder="أضف ملاحظة عن الحالة…"></textarea>'+
@@ -719,7 +785,7 @@ function importModal(){
     if(!rows){ toast('اختر ملف أو الصق المحتوى'); return; }
     var r = insertParsed(mapRows(rows).leads);
     box.classList.add('on');
-    box.textContent = 'تم استيراد '+r.added+' حالة'+(r.dup?' · تجاهلنا '+r.dup+' مكررة':'')+' · إجمالي الصفوف '+r.total;
+    box.textContent = 'تم استيراد '+r.added+' حالة'+(r.dup?' · تجاهلنا '+r.dup+' مكررة':'')+' · إجمالي الصفوف '+r.total+(r.extraCols?' · '+r.extraCols+' عمود إضافي محفوظ':'');
     pending = null;
     renderAll();
     closeModal();
@@ -779,11 +845,24 @@ function delLead(id){
   save(); closeDrawer(); renderAll(); toast('حُذفت الحالة');
 }
 
+function extraLabels(){
+  var seen = {}, order = [];
+  state.leads.forEach(function(l){
+    var ex = l.extra || {};
+    Object.keys(ex).forEach(function(k){
+      if(!seen[k] && String(ex[k]==null?'':ex[k]).trim()){ seen[k] = 1; order.push(k); }
+    });
+  });
+  return order;
+}
 function exportRows(){
-  var rows = [['اسم النشاط','رقم الجوال','التقييم','عدد المراجعات','نوع النشاط','رابط الخريطة','المرحلة','آخر ملاحظة']];
+  var extras = extraLabels();
+  var rows = [['اسم النشاط','رقم الجوال','التقييم','عدد المراجعات','نوع النشاط','رابط الخريطة','المرحلة','آخر ملاحظة'].concat(extras)];
   state.leads.forEach(function(l){
     var n = (l.notes||[]).slice(-1)[0];
-    rows.push([l.name, fmtPhone(l.phone), (l.rating==null?'':l.rating), (l.reviews==null?'':l.reviews), l.type||'', l.mapsUrl||'', stageOf(l.stage).label, n?n.text:'']);
+    var base = [l.name, fmtPhone(l.phone), (l.rating==null?'':l.rating), (l.reviews==null?'':l.reviews), l.type||'', l.mapsUrl||'', stageOf(l.stage).label, n?n.text:''];
+    extras.forEach(function(k){ base.push((l.extra && l.extra[k]) ? l.extra[k] : ''); });
+    rows.push(base);
   });
   return rows;
 }
