@@ -665,8 +665,9 @@ function importModal(){
     var rb = $('#restoreBox'); if(rb) rb.style.display = 'none';
     var btn = $('#doImport'); if(btn) btn.textContent = 'استيراد';
   }
-  function handleFile(f){
+  function handleFile(f, attempt){
     if(!f) return;
+    attempt = attempt || 0;
     var box = $('#importResult');
     box.classList.add('on'); box.textContent = 'جاري قراءة الملف…';
     readImportFile(f).then(function(r){
@@ -677,6 +678,7 @@ function importModal(){
         box.textContent = 'الملف جاهز: ' + Math.max(r.rows.length-1,0) + ' صف تقريبًا. اضغط استيراد.';
       }
     }).catch(function(){
+      if(attempt < 1){ setTimeout(function(){ handleFile(f, attempt+1); }, 350); return; }
       pending = null; resetRestore();
       box.textContent = 'تعذّر قراءة الملف. لو إكسل جرّب تحويله إلى CSV، ولو نسخة JSON اتأكد إنها الملف اللي صدّرته من الأداة.';
     });
