@@ -326,12 +326,28 @@ function mapRows(rows){
 }
 function keyOf(l){ return (intlPhone(l.phone)||'') + '|' + String(l.mapsUrl||'').toLowerCase() + '|' + String(l.name||'').toLowerCase(); }
 function insertParsed(parsed){
-  var added=0, dup=0, extraKeys = {};
-  var seen = {};
-  state.leads.forEach(function(l){ seen[keyOf(l)] = 1; });
+  var added=0, dup=0, updated=0, extraKeys = {};
+  var seen = {}, byKey = {};
+  state.leads.forEach(function(l){ seen[keyOf(l)] = 1; byKey[keyOf(l)] = l; });
   parsed.forEach(function(p){
     var k = keyOf(p);
-    if(seen[k]){ dup++; return; }
+    if(seen[k]){
+      dup++;
+      var target = byKey[k];
+      if(target){
+        var ex2 = (p.extra && typeof p.extra === 'object') ? p.extra : {};
+        target.extra = target.extra || {};
+        Object.keys(ex2).forEach(function(ek){
+          var nv = String(ex2[ek]==null?'':ex2[ek]).trim();
+          if(nv && !String(target.extra[ek]==null?'':target.extra[ek]).trim()){
+            target.extra[ek] = nv; extraKeys[ek] = 1; updated++;
+          }
+        });
+        if(p.stage && p.stage !== 'new' && (!target.stage || target.stage === 'new')) target.stage = p.stage;
+        if(p.lastNote && !(target.notes && target.notes.length)) target.notes = [{id:uid(), text:String(p.lastNote), at:new Date().toISOString()}];
+      }
+      return;
+    }
     seen[k] = 1;
     var extra = (p.extra && typeof p.extra === 'object') ? p.extra : {};
     Object.keys(extra).forEach(function(ek){ if(String(extra[ek]||'').trim()) extraKeys[ek] = 1; });
@@ -345,7 +361,7 @@ function insertParsed(parsed){
     added++;
   });
   save();
-  return {added:added, dup:dup, total:parsed.length, extraCols:Object.keys(extraKeys).length};
+  return {added:added, dup:dup, updated:updated, total:parsed.length, extraCols:Object.keys(extraKeys).length};
 }
 function importText(text){
   return insertParsed(mapRows(parseCSV(text)).leads);
@@ -785,11 +801,11 @@ function importModal(){
     if(!rows){ toast('اختر ملف أو الصق المحتوى'); return; }
     var r = insertParsed(mapRows(rows).leads);
     box.classList.add('on');
-    box.textContent = 'تم استيراد '+r.added+' حالة'+(r.dup?' · تجاهلنا '+r.dup+' مكررة':'')+' · إجمالي الصفوف '+r.total+(r.extraCols?' · '+r.extraCols+' عمود إضافي محفوظ':'');
+    box.textContent = 'تم استيراد '+r.added+' حالة'+(r.dup?' · تجاهلنا '+r.dup+' مكررة':'')+(r.updated?' · حدّثنا '+r.updated+' خانة في الحالات الموجودة':'')+' · إجمالي الصفوف '+r.total+(r.extraCols?' · '+r.extraCols+' عمود إضافي':'');
     pending = null;
     renderAll();
     closeModal();
-    toast('أُضيفت '+r.added+' حالة'+(r.dup?' · تجاهلنا '+r.dup+' مكررة':''));
+    toast('أُضيفت '+r.added+' حالة'+(r.dup?' · تجاهلنا '+r.dup+' مكررة':'')+(r.updated?' · حدّثنا '+r.updated+' خانة':''));
   };
 }
 
