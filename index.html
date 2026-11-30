@@ -62,6 +62,23 @@ select{background:#fff;border:1px solid var(--line);border-radius:12px;padding:1
 .chip.stage{color:#fff}
 .chip.country{background:#eef2ff;color:#3730a3;font-weight:700}
 .chip.country .cc{font-size:11px;letter-spacing:.5px;background:#e0e7ff;border-radius:4px;padding:1px 4px}
+.ins-head{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin:6px 0 12px}
+.ins-head h2{font-size:22px}
+.ins-note{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:14px;font-size:13.5px;color:var(--muted);line-height:1.7}
+.icards{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px}
+.icard{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px;display:flex;flex-direction:column;gap:10px}
+.icard h3{font-size:18px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.igrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.ifig{background:#f8fafc;border:1px solid var(--line);border-radius:12px;padding:8px 10px;text-align:center}
+.ifig b{display:block;font-size:20px;line-height:1.3}
+.ifig span{font-size:11.5px;color:var(--muted);line-height:1.35;display:block}
+.irow{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;border-top:1px dashed var(--line);padding-top:8px;font-size:14px}
+.irow>span.lbl{color:var(--muted);min-width:118px}
+.irow b{font-size:15px}
+.irow a{font-size:12px;color:var(--accent)}
+.irow.est{background:#f0fdfa;border-radius:12px;border:1px solid #ccfbf1;padding:10px 12px}
+.irow.est b{font-size:17px}
+.ins-foot{margin-top:14px;font-size:13px;color:var(--muted);line-height:1.8}
 .meta{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
 .meta b{color:var(--ink)}
 .phone{font-variant-numeric:tabular-nums;letter-spacing:.3px}
@@ -149,6 +166,7 @@ label{display:block;font-size:13px;font-weight:700;margin-bottom:5px}
     <div class="top-in">
       <div class="brand"><span class="mark">ل</span><div>ليدز<small>إدارة حالات العملاء</small></div></div>
       <div class="top-actions">
+        <button class="btn btn-ghost" id="btnCountries">فرص الدول</button>
         <button class="btn btn-ghost" id="btnImport">استيراد ملف</button>
         <button class="btn btn-primary" id="btnAdd">+ حالة جديدة</button>
         <button class="btn btn-ghost" id="btnMenu">المزيد</button>
@@ -163,7 +181,7 @@ label{display:block;font-size:13px;font-weight:700;margin-bottom:5px}
     </div>
   </header>
 
-  <main class="wrap">
+  <main class="wrap" id="leadsView">
     <div class="stats" id="stats"></div>
     <div class="toolbar">
       <div class="search">
@@ -189,6 +207,7 @@ label{display:block;font-size:13px;font-weight:700;margin-bottom:5px}
     </div>
     <div class="grid" id="grid"></div>
   </main>
+  <section class="wrap" id="countries" hidden></section>
 </div>
 
 <div class="scrim" id="scrim"></div>
@@ -213,7 +232,7 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ re
 function uid(){ return 'l'+Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
 function stageOf(k){ for(var i=0;i<STAGES.length;i++){ if(STAGES[i].k===k) return STAGES[i]; } return STAGES[0]; }
 
-var state = { leads: [], q:'', stage:'all', type:'all', country:'all', sort:'recent', open:null };
+var state = { leads: [], q:'', stage:'all', type:'all', country:'all', sort:'recent', open:null, view:'leads' };
 
 function load(){
   try{
@@ -1037,6 +1056,8 @@ document.addEventListener('click', function(e){
   if(dl){ delLead(dl.getAttribute('data-del')); return; }
   if(t.closest('#saveLead')){ saveLead(); return; }
   if(t.id==='btnAdd'||t.id==='btnAdd2'){ leadForm(null); return; }
+  if(t.id==='btnCountries'){ setView(state.view==='countries' ? 'leads' : 'countries'); return; }
+  if(t.id==='btnBackLeads'){ setView('leads'); return; }
   if(t.id==='btnImport'||t.id==='btnImport2'){ importModal(); return; }
   if(t.id==='mExportXlsx'){ exportXLSX(); $('#menu').classList.remove('on'); return; }
   if(t.id==='mExportCsv'){ exportCSV(); $('#menu').classList.remove('on'); return; }
@@ -1067,6 +1088,83 @@ document.addEventListener('keydown', function(e){
   if(e.key==='Escape'){ closeDrawer(); closeModal(); }
   if(e.key==='Enter' && e.target.id==='noteText'){ e.preventDefault(); var b=$('[data-add-note]'); if(b) addNote(b.getAttribute('data-add-note')); }
 });
+
+/* ---------- country insights ---------- */
+var INSIGHTS = {
+  updatedAt: '30 نوفمبر 2026',
+  nextUpdate: '30 ديسمبر 2026',
+  convLow: 0.05, convHigh: 0.10,
+  rows: [
+    {
+      country: 'السعودية', cur: 'ريال', fx: 3.75,
+      file: { rows: 49, phone: 44, noSite: 25, src: 'ملف السعودية (جدة، الدمام، مكة، المدينة، الخبر، الطائف — من غير الرياض)' },
+      market: { value: '1.7 مليون سجل تجاري', src: 'واس (SPA)', url: 'https://www.spa.gov.sa/en/N2407952', date: '25 سبتمبر 2025' },
+      price: { low: 3000, high: 8000, kind: 'موقع تعريفي لشركة', src: 'zoz4u — أسعار تصميم المواقع في السعودية', url: 'https://zoz4u.com/blog/website-design-prices-saudi-2025', date: '11 أبريل 2026' },
+      note: 'أعلى سعر للسوق بين التلاتة، والملف كله من مدن غير الرياض عشان ما يتكررش مع ملف الرياض.'
+    },
+    {
+      country: 'المغرب', cur: 'درهم', fx: 10.0,
+      file: { rows: 50, phone: 38, noSite: 12, src: 'ملف المغرب' },
+      market: { value: '380 ألف مقاولة (86.6% منها متناهية الصغر)', src: 'المرصد المغربي للمقاولات — عبر SNRT', url: 'https://snrtnews.com/ar/article/144337', date: '7 يناير 2026' },
+      price: { low: 5000, high: 15000, kind: 'موقع احترافي 5–10 صفحات', src: 'Social Vibe — دليل أسعار المواقع في المغرب', url: 'https://www.socialvibe.studio/en/resources/blog/how-much-does-a-website-cost-in-morocco', date: '2025' },
+      note: '12 فرصة بس بدون موقع من 50 — السوق فيه مواقع أكتر. الأسعار أقل من السعودية، والفرنسي لغة شغل مهمة.'
+    },
+    {
+      country: 'تونس', cur: 'دينار', fx: 3.15,
+      file: { rows: 42, phone: 29, noSite: 22, src: 'ملف تونس' },
+      market: { value: 'حوالي 825 ألف مؤسسة صغرى ومتوسطة', src: 'كاتب الدولة للمؤسسات الصغرى — أفريكان مانجر', url: 'https://ar.africanmanager.com/%D9%83%D8%A7%D8%AA%D8%A8-%D8%A7%D9%84%D8%AF%D9%88%D9%84%D8%A9-%D9%84%D8%AF%D9%89-%D9%88%D8%B2%D9%8A%D8%B1-%D8%A7%D9%84%D8%A7%D9%82%D8%AA%D8%B5%D8%A7%D8%AF-825-%D8%A3%D9%84%D9%81-%D9%85%D8%A4%D8%B3/', date: '21 أبريل 2024' },
+      price: { low: 2000, high: 3500, kind: 'موقع لشركة صغيرة', src: 'WebPlus — أسعار المواقع في تونس', url: 'https://webplus.tn/prix-creation-site-web-en-tunisie/', date: '14 نوفمبر 2024' },
+      note: 'أعلى نسبة فرص بين التلاتة (22 من 42 بدون موقع)، وأقل سعر. مواقع بتبدأ من 599 دينار معروضة في السوق.'
+    }
+  ]
+};
+function fmtNum(n){ return Math.round(n).toLocaleString('en-US'); }
+function leadsInCountry(name){
+  var k = normH(name), n = 0;
+  state.leads.forEach(function(l){ if(normH(l.country) === k) n++; });
+  return n;
+}
+function renderInsights(){
+  var box = $('#countries'); if(!box) return;
+  var cards = INSIGHTS.rows.map(function(r){
+    var low = r.file.noSite * INSIGHTS.convLow * r.price.low;
+    var high = r.file.noSite * INSIGHTS.convHigh * r.price.high;
+    var usd = '≈ $' + fmtNum(low / r.fx) + ' – $' + fmtNum(high / r.fx);
+    var mine = leadsInCountry(r.country);
+    return '<article class="icard">' +
+      '<h3>'+countryBadge(r.country)+' <span style="font-size:15px;font-weight:700">'+esc(r.country)+'</span>' +
+        (mine ? '<span class="chip" style="margin-inline-start:auto">في البرنامج: '+mine+'</span>' : '') + '</h3>' +
+      '<div class="igrid">' +
+        '<div class="ifig"><b>'+r.file.rows+'</b><span>نشاط في ملفك</span></div>' +
+        '<div class="ifig"><b>'+r.file.phone+'</b><span>فيهم تليفون</span></div>' +
+        '<div class="ifig"><b>'+r.file.noSite+'</b><span>بدون موقع وليسوا سلسلة</span></div>' +
+      '</div>' +
+      '<div class="irow"><span class="lbl">حجم السوق</span><b>'+esc(r.market.value)+'</b>' +
+        '<a href="'+esc(r.market.url)+'" target="_blank" rel="noopener">'+esc(r.market.src)+' · '+esc(r.market.date)+' ↗</a></div>' +
+      '<div class="irow"><span class="lbl">سعر '+esc(r.price.kind)+'</span><b><span dir="ltr" style="display:inline-block">'+fmtNum(r.price.low)+' – '+fmtNum(r.price.high)+'</span> '+esc(r.cur)+'</b>' +
+        '<a href="'+esc(r.price.url)+'" target="_blank" rel="noopener">'+esc(r.price.src)+' · '+esc(r.price.date)+' ↗</a></div>' +
+      '<div class="irow est"><span class="lbl">العائد المتوقع من الملف (تقديري)</span><b><span dir="ltr" style="display:inline-block">'+fmtNum(low)+' – '+fmtNum(high)+'</span> '+esc(r.cur)+'</b>' +
+        '<span class="hint" style="flex-basis:100%">لو حوّلت <span dir="ltr" style="display:inline-block">5–10%</span> من الـ'+r.file.noSite+' فرصة، بسعر <span dir="ltr" style="display:inline-block">'+fmtNum(r.price.low)+'–'+fmtNum(r.price.high)+'</span> '+esc(r.cur)+'. <span dir="ltr" style="display:inline-block">'+usd+'</span> · ده مش وعد، ده مدى تقديري.</span></div>' +
+      '<p class="hint" style="margin:0">'+esc(r.note)+'</p>' +
+      '<span class="hint" style="font-size:11.5px">مصدر أرقام الملف: '+esc(r.file.src)+' · 30 نوفمبر 2026</span>' +
+    '</article>';
+  }).join('');
+  box.innerHTML =
+    '<div class="ins-head"><h2>فرص الدول</h2>' +
+      '<span class="chip">آخر تحديث: '+esc(INSIGHTS.updatedAt)+'</span>' +
+      '<span class="chip">التحديث القادم: '+esc(INSIGHTS.nextUpdate)+'</span>' +
+      '<button class="btn btn-ghost btn-sm" id="btnBackLeads" style="margin-inline-start:auto">رجوع للليدز</button></div>' +
+    '<div class="ins-note"><b style="color:var(--ink)">إزاي تقرا الأرقام:</b> أرقام الملف (نشاط / فيهم تليفون / بدون موقع) مقاسة على ملفات الليدز اللي عندك. أرقام السوق من مصادر منشورة، ومعاها اللينك والتاريخ. العائد المتوقع تقديري — حسبناه بافتراض تحويل 5–10% من الفرص بسعر السوق المنشور، فخده كمدى مش كرقم مؤكد. الأرقام بتتحدث كل شهر.</div>' +
+    '<div class="icards">'+cards+'</div>' +
+    '<div class="ins-foot">الدول الجاهزة دلوقتي: السعودية، المغرب، تونس. باقي الدول العربية جاهزة كملفات، وتتضاف هنا بنفس الطريقة لما تقرر تبدأ فيها.</div>';
+}
+function setView(v){
+  state.view = v;
+  var leads = $('#leadsView'), ins = $('#countries'), btn = $('#btnCountries');
+  if(!leads || !ins) return;
+  if(v === 'countries'){ renderInsights(); leads.hidden = true; ins.hidden = false; if(btn) btn.classList.add('btn-soft'); }
+  else { leads.hidden = false; ins.hidden = true; if(btn) btn.classList.remove('btn-soft'); }
+}
 
 load();
 if(!state.leads.length && location.search.indexOf('demo=1')>=0) seedDemo(true);
