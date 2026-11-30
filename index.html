@@ -149,6 +149,7 @@ label{display:block;font-size:13px;font-weight:700;margin-bottom:5px}
 @media(max-width:1040px){ .stats{grid-template-columns:repeat(4,1fr)} }
 @media(max-width:980px){ .grid{grid-template-columns:1fr 1fr} }
 @media(max-width:640px){
+  .igrid.four{grid-template-columns:repeat(2,1fr)}
   .grid{grid-template-columns:1fr}
   .stats{grid-template-columns:repeat(2,1fr)}
   .top-actions{width:100%;margin-inline-start:0}
@@ -233,7 +234,7 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ re
 function uid(){ return 'l'+Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
 function stageOf(k){ for(var i=0;i<STAGES.length;i++){ if(STAGES[i].k===k) return STAGES[i]; } return STAGES[0]; }
 
-var state = { leads: [], q:'', stage:'all', type:'all', country:'all', sort:'recent', open:null, view:'leads', lastImport:null };
+var state = { leads: [], q:'', stage:'all', type:'all', country:'all', sort:'recent', open:null, view:'leads', lastImport:null, imports:{} };
 
 function load(){
   try{
@@ -242,11 +243,11 @@ function load(){
       var legacy = localStorage.getItem(LEGACY_KEY);
       if(legacy){ raw = legacy; try{ localStorage.setItem(KEY, legacy); }catch(e2){} }
     }
-    if(raw){ var d = JSON.parse(raw); if(d && Array.isArray(d.leads)) state.leads = d.leads.map(function(l){ return normLead(l); }).filter(Boolean); if(d && d.lastImport) state.lastImport = d.lastImport; }
+    if(raw){ var d = JSON.parse(raw); if(d && Array.isArray(d.leads)) state.leads = d.leads.map(function(l){ return normLead(l); }).filter(Boolean); if(d && d.lastImport) state.lastImport = d.lastImport; if(d && d.imports && typeof d.imports === 'object') state.imports = d.imports; }
   }catch(e){}
 }
 function save(){
-  try{ localStorage.setItem(KEY, JSON.stringify({leads:state.leads, lastImport:state.lastImport})); }catch(e){ toast('تعذّر الحفظ في المتصفح'); }
+  try{ localStorage.setItem(KEY, JSON.stringify({leads:state.leads, lastImport:state.lastImport, imports:state.imports})); }catch(e){ toast('تعذّر الحفظ في المتصفح'); }
 }
 
 function intlPhone(p, country){
@@ -300,15 +301,33 @@ function parseCSV(text){
   if(cell!=='' || row.length){ row.push(cell); rows.push(row); }
   return rows.filter(function(r){ return r.some(function(v){ return String(v).trim()!==''; }); });
 }
-var SITE_COL = /(موقع|الموقع|website|site|url|صفحة|صفحه|landing)/i;
+var SITE_COL = /(الموقع الإلكتروني|الموقع الالكتروني|موقع الكتروني|موقع إلكتروني|الموقع|website|web ?site|site|domain|دومين)/i;
 var SOCIAL_COL = /(انستقرام|انستجرام|انستغرام|instagram|فيسبوك|فيس بوك|facebook|تيك ?توك|tiktok|سناب|snapchat|تويتر|twitter|linkedin|لينكد|يوتيوب|youtube|واتس|whatsapp|تلجرام|telegram)/i;
 var SOCIAL_URL = /(instagram\.com|facebook\.com|fb\.com|tiktok\.com|snapchat\.com|x\.com|twitter\.com|linkedin\.com|youtube\.com|youtu\.be|wa\.me|whatsapp\.com|t\.me|linktr\.ee|linktree|beacons\.ai)/i;
-function isSiteCol(label){ var t = String(label||''); return SITE_COL.test(t) && !SOCIAL_COL.test(t); }
+var NEG_SITE = /^(لا يوجد|لايوجد|لا|مفيش|غير موجود|مافي|none|no|no website|n\/a|na|-|—|–|0)$/i;
+var UNCHECKED_SITE = /^(لم يُفحص|لم يفحص|لسه|لسا|مش مفحوص|مش متأكد|مش عارف|not checked|unchecked|unknown|\?|\?\?)$/i;
+function isSiteCol(label){ var t = String(label||'').trim(); if(!t) return false; if(SOCIAL_COL.test(t)) return false; return SITE_COL.test(t); }
 function looksLikeSite(v){
   var s = String(v==null?'':v).trim();
   if(!s || /\s/.test(s)) return false;
   if(SOCIAL_URL.test(s)) return false;
   return /[\w\u0600-\u06FF-]+(\.[\w\u0600-\u06FF-]+)+/.test(s);
+}
+/* website status of one lead: 'found' | 'none' | 'unchecked' | 'unknown' (no website column in its file) */
+function leadSiteStatus(l){
+  var ex = l.extra || {}, hasCol = (l.siteCol === 1), found = false, unchecked = false;
+  Object.keys(ex).forEach(function(key){
+    if(!isSiteCol(key)) return;
+    hasCol = true;
+    var v = String(ex[key]==null?'':ex[key]).trim();
+    if(!v) return;
+    if(looksLikeSite(v)) found = true;
+    else if(UNCHECKED_SITE.test(v)) unchecked = true;
+  });
+  if(!hasCol) return 'unknown';
+  if(found) return 'found';
+  if(unchecked) return 'unchecked';
+  return 'none';
 }
 var HEADER_MAP = {
   name:    ['اسم النشاط','النشاط','الاسم','اسم','name','business','business name','title'],
@@ -914,8 +933,14 @@ function importModal(){
     var rows = pending || (txt ? parseCSV(txt) : null);
     if(!rows){ toast('اختر ملف أو الصق المحتوى'); return; }
     var parsedFile = (fi.files && fi.files[0] && fi.files[0].name) || 'ملف ملصوق';
-    var r = insertParsed(mapRows(rows).leads);
-    state.lastImport = { name: parsedFile, at: Date.now(), rows: r.total };
+    var mapped = mapRows(rows).leads;
+    var r = insertParsed(mapped);
+    var nowAt = Date.now();
+    state.lastImport = { name: parsedFile, at: nowAt, rows: r.total };
+    state.imports = state.imports || {};
+    var byCountry = {};
+    mapped.forEach(function(l){ var k = normH(l.country||''); if(k) byCountry[k] = (byCountry[k]||0)+1; });
+    Object.keys(byCountry).forEach(function(k){ state.imports[k] = { at: nowAt, name: parsedFile, rows: byCountry[k] }; });
     save();
     box.classList.add('on');
     box.textContent = 'تم استيراد '+r.added+' حالة'+(r.dup?' · تجاهلنا '+r.dup+' مكررة':'')+(r.updated?' · حدّثنا '+r.updated+' خانة في الحالات الموجودة':'')+' · إجمالي الصفوف '+r.total+(r.extraCols?' · '+r.extraCols+' عمود إضافي':'');
@@ -1117,26 +1142,26 @@ var INSIGHTS = {
   rows: [
     {
       country: 'السعودية', cur: 'ريال', code: 'SAR',
-      analysis: { n: 39, phone: 39, noSite: 29, siteKnown: 39, avgRating: 4.2,
+      analysis: { n: 39, phone: 39, siteFound: 10, siteNone: 29, siteUnchecked: 0, siteKnown: 39, avgRating: 4.2,
         niches: [{t:'Car wash',c:22},{t:'Dental clinic',c:12},{t:'Medical Center',c:2},{t:'بدون نوع',c:1},{t:'Laser hair removal service',c:1},{t:'Hospital',c:1}],
-        name: 'ملف الرياض (39 ليد)', date: '1 ديسمبر 2026' },
+        name: 'ملف الرياض (39 ليد)', date: '1 ديسمبر 2026', analysisAt: '2026-12-01T00:30:00+02:00' },
       market: { value: '1.7 مليون سجل تجاري', src: 'واس (SPA)', url: 'https://www.spa.gov.sa/en/N2407952', date: '25 سبتمبر 2025' },
-      price: { low: 3000, high: 8000, kind: 'موقع تعريفي لشركة', src: 'zoz4u — أسعار تصميم المواقع في السعودية', url: 'https://zoz4u.com/blog/website-design-prices-saudi-2025', date: '11 أبريل 2026' },
-      note: 'أعلى سعر للسوق بين التلاتة. الأرقام من ملف الرياض اللي بعته: 39 ليد، 10 منهم عندهم موقع، فالعائد محسوب على الـ29 اللي من غير موقع.'
+      price: { low: 3000, high: 8000, kind: 'موقع تعريفي لشركة', scope: 'موقع تعريفي لشركة كامل (عدة صفحات)', src: 'zoz4u — أسعار تصميم المواقع في السعودية', url: 'https://zoz4u.com/blog/website-design-prices-saudi-2025', date: '11 أبريل 2026' },
+      note: 'أعلى سعر للسوق بين التلاتة. الأرقام من ملف الرياض اللي بعته: 39 ليد، 10 منهم عندهم موقع، و29 ملقيناش لهم موقع في البحث — والعائد محسوب عليهم. دول مرشحين للعرض، مش عملاء متحققين ولا موافقين.'
     },
     {
       country: 'المغرب', cur: 'درهم', code: 'MAD',
       analysis: null,
       market: { value: '380 ألف مقاولة (86.6% منها متناهية الصغر)', src: 'المرصد المغربي للمقاولات — عبر SNRT', url: 'https://snrtnews.com/ar/article/144337', date: '7 يناير 2026' },
-      price: { low: 5000, high: 15000, kind: 'موقع احترافي 5–10 صفحات', src: 'Social Vibe — دليل أسعار المواقع في المغرب', url: 'https://www.socialvibe.studio/en/resources/blog/how-much-does-a-website-cost-in-morocco', date: '2025' },
-      note: 'الأسعار أقل من السعودية، والفرنسي لغة شغل مهمة. الأرقام هتتحسب من الملف لما تحلله.'
+      price: { low: 5000, high: 15000, kind: 'موقع احترافي 5–10 صفحات', scope: 'موقع احترافي 5–10 صفحات', src: 'Social Vibe — دليل أسعار المواقع في المغرب', url: 'https://www.socialvibe.studio/en/resources/blog/how-much-does-a-website-cost-in-morocco', date: '2025' },
+      note: 'الأسعار أقل من السعودية، والفرنسي لغة شغل مهمة. السعر المنشور ده لموقع احترافي 5–10 صفحات، مش لصفحة هبوط واحدة. الأرقام هتتحسب من الملف لما تحلله.'
     },
     {
       country: 'تونس', cur: 'دينار', code: 'TND',
       analysis: null,
       market: { value: 'حوالي 825 ألف مؤسسة صغرى ومتوسطة', src: 'كاتب الدولة للمؤسسات الصغرى — أفريكان مانجر', url: 'https://ar.africanmanager.com/%D9%83%D8%A7%D8%AA%D8%A8-%D8%A7%D9%84%D8%AF%D9%88%D9%84%D8%A9-%D9%84%D8%AF%D9%89-%D9%88%D8%B2%D9%8A%D8%B1-%D8%A7%D9%84%D8%A7%D9%82%D8%AA%D8%B5%D8%A7%D8%AF-825-%D8%A3%D9%84%D9%81-%D9%85%D8%A4%D8%B3/', date: '21 أبريل 2024' },
-      price: { low: 2000, high: 3500, kind: 'موقع لشركة صغيرة', src: 'WebPlus — أسعار المواقع في تونس', url: 'https://webplus.tn/prix-creation-site-web-en-tunisie/', date: '14 نوفمبر 2024' },
-      note: 'أقل سعر بين التلاتة، ومواقع بتبدأ من 599 دينار معروضة في السوق. الأرقام هتتحسب من الملف.'
+      price: { low: 2000, high: 3500, kind: 'موقع لشركة صغيرة', scope: 'موقع لشركة صغيرة (باقة أساسية)', src: 'WebPlus — أسعار المواقع في تونس', url: 'https://webplus.tn/prix-creation-site-web-en-tunisie/', date: '14 نوفمبر 2024' },
+      note: 'أقل سعر بين التلاتة، ومواقع بتبدأ من 599 دينار معروضة في السوق. السعر المنشور لباقة شركة صغيرة، مش لصفحة هبوط واحدة. الأرقام هتتحسب من الملف.'
     }
   ]
 };
@@ -1151,11 +1176,13 @@ function roundMoney(n){
 function toUSD(amount, code){ var r = INSIGHTS.fx.usd[code]; return r ? amount / r : NaN; }
 function toEGP(amount, code){ var r = INSIGHTS.fx.usd[code]; return r ? (amount / r) * INSIGHTS.fx.usd.EGP : NaN; }
 function fmtCust(n){ return (Math.round(n*100)/100).toLocaleString('en-US'); }
-function custLine(noSite){
-  var lo = noSite * INSIGHTS.convLow, hi = noSite * INSIGHTS.convHigh;
-  var loW = Math.ceil(lo), hiW = Math.ceil(hi);
-  if(hiW <= loW) hiW = loW + 1;
-  return '<span class="hint" style="flex-basis:100%">عدد العملاء اللي لازم تحوّلهم: <span dir="ltr" style="display:inline-block">'+fmtCust(lo)+' – '+fmtCust(hi)+'</span> عميل، يعني <span dir="ltr" style="display:inline-block">'+loW+' – '+hiW+'</span> عملاء كاملين من '+noSite+' فرصة.</span>';
+function custLine(base){
+  var lo = base * INSIGHTS.convLow, hi = base * INSIGHTS.convHigh;
+  var loW = Math.max(1, Math.ceil(lo)), hiW = Math.max(1, Math.ceil(hi));
+  var whole = (hiW <= loW)
+    ? ('<span dir="ltr" style="display:inline-block">'+loW+'</span> عميل كامل')
+    : ('<span dir="ltr" style="display:inline-block">'+loW+' – '+hiW+'</span> عملاء كاملين');
+  return '<span class="hint" style="flex-basis:100%">عدد العملاء اللي لازم تحوّلهم: <span dir="ltr" style="display:inline-block">'+fmtCust(lo)+' – '+fmtCust(hi)+'</span> عميل كنسبة، يعني '+whole+' من '+base+' فرصة.</span>';
 }
 function fxLine(low, high, code){
   var uL = roundMoney(toUSD(low, code)), uH = roundMoney(toUSD(high, code));
@@ -1169,30 +1196,34 @@ function leadsInCountry(name){
   return n;
 }
 function countryStats(name){
-  var k = normH(name), n = 0, phone = 0, noSite = 0, siteKnown = 0, ratingSum = 0, ratingN = 0, niches = {};
+  var k = normH(name), n = 0, phone = 0, siteFound = 0, siteNone = 0, siteUnchecked = 0, siteKnown = 0, ratingSum = 0, ratingN = 0, niches = {};
   state.leads.forEach(function(l){
     if(normH(l.country) !== k) return;
     n++;
     if(String(l.phone||'').replace(/\D/g,'')) phone++;
-    var ex = l.extra || {}, hasSite = false, hasCol = (l.siteCol === 1);
-    Object.keys(ex).forEach(function(key){
-      if(!isSiteCol(key)) return;
-      hasCol = true;
-      if(looksLikeSite(ex[key])) hasSite = true;
-    });
-    if(hasCol){ siteKnown++; if(!hasSite) noSite++; }
+    var st = leadSiteStatus(l);
+    if(st === 'found') siteFound++;
+    else if(st === 'none') siteNone++;
+    else if(st === 'unchecked') siteUnchecked++;
+    if(st !== 'unknown') siteKnown++;
     if(l.rating != null){ ratingSum += l.rating; ratingN++; }
     var t = String(l.type||'').trim() || 'بدون نوع';
     niches[t] = (niches[t]||0)+1;
   });
   var arr = Object.keys(niches).map(function(t){ return {t:t, c:niches[t]}; }).sort(function(a,b){ return b.c - a.c; });
-  return {n:n, phone:phone, noSite:noSite, siteKnown:siteKnown, avgRating: ratingN ? Math.round((ratingSum/ratingN)*10)/10 : null, niches: arr};
+  return {n:n, phone:phone, siteFound:siteFound, siteNone:siteNone, siteUnchecked:siteUnchecked, siteKnown:siteKnown,
+          avgRating: ratingN ? Math.round((ratingSum/ratingN)*10)/10 : null, niches: arr};
 }
+function emptyStats(){ return {n:0, phone:0, siteFound:0, siteNone:0, siteUnchecked:0, siteKnown:0, avgRating:null, niches:[]}; }
+/* the saved file analysis wins while it is newer than the last import of that country */
 function statsFor(r){
   var live = countryStats(r.country);
-  if(live.n) return {s: live, src: 'live'};
-  if(r.analysis) return {s: r.analysis, src: 'file'};
-  return {s: {n:0, phone:0, noSite:0, siteKnown:0, avgRating:null, niches:[]}, src: 'none'};
+  var imp = (state.imports || {})[normH(r.country)];
+  var aAt = (r.analysis && r.analysis.analysisAt) ? Date.parse(r.analysis.analysisAt) : 0;
+  if(r.analysis && (!imp || !(imp.at > aAt))) return {s: r.analysis, src: 'file', imp: imp};
+  if(live.n) return {s: live, src: 'live', imp: imp};
+  if(r.analysis) return {s: r.analysis, src: 'file', imp: imp};
+  return {s: emptyStats(), src: 'none', imp: imp};
 }
 function nicheLine(s){
   if(!s.niches || !s.niches.length) return '';
@@ -1207,38 +1238,62 @@ function renderInsights(){
     var myLow = r.price.low * INSIGHTS.myPriceFactor;
     var myHigh = r.price.high * INSIGHTS.myPriceFactor;
     var st = statsFor(r), s = st.s;
-    var base = s.siteKnown ? s.noSite : s.n;
+    var base = s.siteKnown ? s.siteNone : s.n;
     var low = base * INSIGHTS.convLow * myLow;
     var high = base * INSIGHTS.convHigh * myHigh;
-    var noSiteCell = s.siteKnown ? s.noSite : (s.n ? '—' : 0);
     var li = state.lastImport;
-    var srcLine = st.src === 'live'
-      ? 'الأرقام من الليدز المستوردة في البرنامج ('+s.n+' ليد)'+(li && li.name ? ' — آخر ملف: '+esc(li.name)+(li.at ? ' · '+esc(fmtDay(li.at)) : '') : '')+'. استورد ملف جديد وهتتحدث لوحدها.'
-      : (st.src === 'file'
-        ? 'الأرقام من ملف: '+esc(s.name||'ملف ليدز')+(s.date ? ' · '+esc(s.date) : '')
-        : 'لسه مفيش ملف محلّل للدولة دي. ابعت ملف الليدز وأنا أعد العملاء وأحللهم وأحدّث الأرقام والعائد.');
+
+    /* figures: three buckets for the website column */
+    var figs = '<div class="ifig"><b>'+s.n+'</b><span>نشاط في الملف</span></div>' +
+      '<div class="ifig"><b>'+s.phone+'</b><span>فيهم تليفون</span></div>';
+    if(s.siteKnown){
+      figs += '<div class="ifig"><b>'+s.siteFound+'</b><span>عندهم موقع</span></div>' +
+              '<div class="ifig"><b>'+s.siteNone+'</b><span>ملقيناش لهم موقع</span></div>';
+    } else {
+      figs += '<div class="ifig"><b>'+(s.n ? '—' : 0)+'</b><span>بدون موقع</span></div>';
+    }
+    var uncheckedLine = s.siteUnchecked
+      ? '<span class="hint" style="flex-basis:100%;font-size:12px">منهم '+s.siteUnchecked+' لسه ما اتفحصناش (مش محسوبين في العائد).</span>'
+      : '';
+
+    /* source line */
+    var srcLine;
+    if(st.src === 'live'){
+      srcLine = 'الأرقام من الليدز المستوردة في البرنامج ('+s.n+' ليد)'+(li && li.name ? ' — آخر ملف: '+esc(li.name)+(li.at ? ' · '+esc(fmtDay(li.at)) : '') : '')+'. استورد ملف جديد وهتتحدث لوحدها.';
+    } else if(st.src === 'file'){
+      srcLine = 'الأرقام من ملف: '+esc(s.name||'ملف ليدز')+(s.date ? ' · '+esc(s.date) : '') + (st.imp ? ' · الليدز المستوردة عندك أقدم من الملف ده، فبنعرض الأحدث.' : '');
+    } else {
+      srcLine = 'لسه مفيش ملف محلّل للدولة دي. ابعت ملف الليدز وأنا أعد العملاء وأحللهم وأحدّث الأرقام والعائد.';
+    }
+
+    /* estimate: modeled fractional scenario + whole-sale examples */
+    var winsLo = Math.max(1, Math.ceil(base * INSIGHTS.convLow)), winsHi = Math.max(1, Math.ceil(base * INSIGHTS.convHigh));
+    var wholeEx = [];
+    for(var w = winsLo; w <= winsHi && w <= winsLo + 3; w++){
+      wholeEx.push('<span dir="ltr" style="display:inline-block">'+w+'</span> '+(w === 1 ? 'عميل' : 'عملاء')+': <span dir="ltr" style="display:inline-block">'+fmtNum(w*myLow)+' – '+fmtNum(w*myHigh)+'</span> '+esc(r.cur));
+    }
+    var baseLabel = s.siteKnown ? ('من الـ'+base+' اللي ملقيناش لهم موقع في البحث') : ('من الـ'+base+' ليد في الملف (مفيش عمود موقع، فحسبناها على الكل)');
     var estRow = base > 0
       ? '<div class="irow est"><span class="lbl">العائد المتوقع من الملف (تقديري)</span><b><span dir="ltr" style="display:inline-block">'+fmtNum(low)+' – '+fmtNum(high)+'</span> '+esc(r.cur)+'</b>' +
-          '<span class="hint" style="flex-basis:100%">لو حوّلت <span dir="ltr" style="display:inline-block">5–10%</span> من الـ'+base+(s.siteKnown ? ' فرصة بدون موقع' : ' ليد في الملف (مفيش عمود موقع، فحسبناها على الكل)')+'، بسعرك <span dir="ltr" style="display:inline-block">'+fmtNum(myLow)+'–'+fmtNum(myHigh)+'</span> '+esc(r.cur)+' (نص سعر السوق). '+fxLine(low, high, r.code)+' · ده مش وعد، ده مدى تقديري.</span>' + custLine(base) + '</div>'
+          '<span class="hint" style="flex-basis:100%"><b style="color:var(--ink)">سيناريو نموذجي بكسور العملاء (مش بيع كامل):</b> 5–10% '+baseLabel+' = <span dir="ltr" style="display:inline-block">'+fmtCust(base*INSIGHTS.convLow)+' – '+fmtCust(base*INSIGHTS.convHigh)+'</span> عميل × سعرك <span dir="ltr" style="display:inline-block">'+fmtNum(myLow)+' – '+fmtNum(myHigh)+'</span> '+esc(r.cur)+'. '+fxLine(low, high, r.code)+' · مدلول تقديري مش وعد.</span>' +
+          '<span class="hint" style="flex-basis:100%"><b style="color:var(--ink)">أمثلة بيع كاملة:</b> '+wholeEx.join(' · ')+'.</span>' +
+          custLine(base) + '</div>'
       : '<div class="irow est"><span class="lbl">العائد المتوقع من الملف (تقديري)</span><b>—</b>' +
           '<span class="hint" style="flex-basis:100%">محتاج ملف ليدز محلّل للدولة دي الأول، وبعدها العائد وعدد العملاء بيتحسبوا عليه.</span></div>';
+
     return '<article class="icard">' +
       '<h3>'+countryBadge(r.country)+' <span style="font-size:15px;font-weight:700">'+esc(r.country)+'</span>' +
         (s.n ? '<span class="chip" style="margin-inline-start:auto">'+(st.src === 'live' ? 'في البرنامج: ' : 'من ملف: ')+s.n+'</span>' : '') + '</h3>' +
-      '<div class="igrid'+(s.siteKnown ? ' four' : '')+'">' +
-        '<div class="ifig"><b>'+s.n+'</b><span>نشاط في الملف</span></div>' +
-        '<div class="ifig"><b>'+s.phone+'</b><span>فيهم تليفون</span></div>' +
-        '<div class="ifig"><b>'+noSiteCell+'</b><span>بدون موقع</span></div>' +
-        (s.siteKnown ? '<div class="ifig"><b>'+(s.n - s.noSite)+'</b><span>عندهم موقع</span></div>' : '') +
-      '</div>' +
+      '<div class="igrid'+(s.siteKnown ? ' four' : '')+'">' + figs + '</div>' +
+      uncheckedLine +
       nicheLine(s) +
       '<div class="irow"><span class="lbl">حجم السوق</span><b>'+esc(r.market.value)+'</b>' +
         '<a href="'+esc(r.market.url)+'" target="_blank" rel="noopener">'+esc(r.market.src)+' · '+esc(r.market.date)+' ↗</a></div>' +
       '<div class="irow"><span class="lbl">سعر السوق — '+esc(r.price.kind)+'</span><b><span dir="ltr" style="display:inline-block">'+fmtNum(r.price.low)+' – '+fmtNum(r.price.high)+'</span> '+esc(r.cur)+'</b>' +
         '<a href="'+esc(r.price.url)+'" target="_blank" rel="noopener">'+esc(r.price.src)+' · '+esc(r.price.date)+' ↗</a>' +
-        '<span class="hint" style="flex-basis:100%">'+fxLine(r.price.low, r.price.high, r.code)+'</span></div>' +
+        '<span class="hint" style="flex-basis:100%">'+fxLine(r.price.low, r.price.high, r.code)+' · نطاق السعر المنشور: '+esc(r.price.scope)+' — مش صفحة هبوط واحدة، فده مرجع سعري مش سعر متحقق للبايلوت.</span></div>' +
       '<div class="irow"><span class="lbl">سعرك (نص سوق)</span><b><span dir="ltr" style="display:inline-block">'+fmtNum(myLow)+' – '+fmtNum(myHigh)+'</span> '+esc(r.cur)+'</b>' +
-        '<span class="hint" style="flex-basis:100%">'+fxLine(myLow, myHigh, r.code)+' · نص سعر السوق المنشور، وده اللي العائد محسوب عليه.</span></div>' +
+        '<span class="hint" style="flex-basis:100%">'+fxLine(myLow, myHigh, r.code)+' · نص السعر المنشور — تقدير مبدئي لصفحة واحدة، مش سعر مثبت.</span></div>' +
       estRow +
       '<p class="hint" style="margin:0">'+esc(r.note)+'</p>' +
       '<span class="hint" style="font-size:11.5px">'+srcLine+'</span>' +
@@ -1249,10 +1304,11 @@ function renderInsights(){
       '<span class="chip">آخر تحديث: '+esc(INSIGHTS.updatedAt)+'</span>' +
       '<span class="chip">التحديث القادم: '+esc(INSIGHTS.nextUpdate)+'</span>' +
       '<button class="btn btn-ghost btn-sm" id="btnBackLeads" style="margin-inline-start:auto">رجوع للليدز</button></div>' +
-    '<div class="ins-note"><b style="color:var(--ink)">إزاي تقرا الأرقام:</b> أرقام العملاء (نشاط / فيهم تليفون / بدون موقع) بتتحسب من ملف الليدز نفسه — استورده في البرنامج فيتحسب لوحده، أو ابعتهولي وأنا أعد العملاء وأحللهم وأحدّث الأرقام هنا. أرقام السوق وسعر السوق من مصادر منشورة، ومعاها اللينك والتاريخ. العائد المتوقع تقديري — محسوب على إن سعرك نص سعر السوق وبافتراض تحويل 5–10% من الفرص، فخده كمدى مش كرقم مؤكد. تحويل الدولار والجنيه المصري بأسعار صرف يوم '+esc(INSIGHTS.fx.date)+' من '+esc(INSIGHTS.fx.src)+'، وبتتغير كل يوم. الأرقام بتتحدث كل شهر.</div>' +
+    '<div class="ins-note"><b style="color:var(--ink)">إزاي تقرا الأرقام:</b> أرقام العملاء (نشاط / فيهم تليفون / عندهم موقع / ملقيناش لهم موقع) بتتحسب من ملف الليدز نفسه — استورده في البرنامج فيتحسب لوحده، أو ابعتهولي وأنا أعد العملاء وأحللهم وأحدّث الأرقام هنا. الفاضي في عمود الموقع معناه "ملقيناش له موقع في البحث" (مش تأكيد إنه مفيش موقع، ومش معناه إنه عميل متحقق أو موافق). لو لسه ما فحصتش حد اكتب في العمود "لم يُفحص" وهو مايتحسبش في العائد. أرقام السوق وسعر السوق من مصادر منشورة، ومعاها اللينك والتاريخ، ونطاق كل سعر مكتوب جنبه. العائد المتوقع تقديري — سيناريو بكسور العملاء على أساس إن سعرك نص السعر المنشور وبتحويل 5–10%، وأمثلة البيع الكاملة مكتوبة لوحده. تحويل الدولار والجنيه المصري بأسعار صرف يوم '+esc(INSIGHTS.fx.date)+' من '+esc(INSIGHTS.fx.src)+'، وبتتغير كل يوم. الأرقام بتتحدث كل شهر.</div>' +
     '<div class="icards">'+cards+'</div>' +
     '<div class="ins-foot">الدول الجاهزة دلوقتي: السعودية، المغرب، تونس. ابعت ملف ليدز أي دولة تانية وأنا أضيفها بنفس التحليل.<br><span style="font-size:11.5px;color:var(--muted)">نسخة البرنامج: 1 ديسمبر 2026 — لو الأرقام عندك مختلفة، اعمل تحديث قوي للصفحة (Ctrl+Shift+R).</span></div>';
 }
+
 function setView(v){
   state.view = v;
   var leads = $('#leadsView'), ins = $('#countries'), btn = $('#btnCountries');
