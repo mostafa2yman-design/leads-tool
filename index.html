@@ -60,6 +60,8 @@ select{background:#fff;border:1px solid var(--line);border-radius:12px;padding:1
 .chip{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;
   background:#f1f5f9;color:#475569;white-space:nowrap}
 .chip.stage{color:#fff}
+.chip.country{background:#eef2ff;color:#3730a3;font-weight:700}
+.chip.country .cc{font-size:11px;letter-spacing:.5px;background:#e0e7ff;border-radius:4px;padding:1px 4px}
 .meta{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
 .meta b{color:var(--ink)}
 .phone{font-variant-numeric:tabular-nums;letter-spacing:.3px}
@@ -166,8 +168,9 @@ label{display:block;font-size:13px;font-weight:700;margin-bottom:5px}
     <div class="toolbar">
       <div class="search">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        <input id="q" placeholder="ابحث بالاسم أو رقم الجوال" autocomplete="off">
+        <input id="q" placeholder="ابحث بالاسم أو رقم الجوال أو الدولة" autocomplete="off">
       </div>
+      <select id="countryFilter"><option value="all">كل الدول</option></select>
       <select id="typeFilter"><option value="all">كل الأنواع</option></select>
       <select id="sortSel">
         <option value="recent">الأحدث إضافة</option>
@@ -178,7 +181,7 @@ label{display:block;font-size:13px;font-weight:700;margin-bottom:5px}
     </div>
     <div id="empty" class="empty" style="display:none">
       <h2>ما فيه حالات بعد</h2>
-      <p>استورد ملف الليدز (CSV أو Excel) اللي فيه: اسم النشاط، رقم الجوال، التقييم، عدد المراجعات، نوع النشاط، ورابط الخريطة. الملف يبقى في متصفحك فقط.</p>
+      <p>استورد ملف الليدز (CSV أو Excel) اللي فيه: اسم النشاط، رقم الجوال، التقييم، عدد المراجعات، نوع النشاط، الدولة، ورابط الخريطة. الملف يبقى في متصفحك فقط.</p>
       <div class="row">
         <button class="btn btn-primary" id="btnImport2">استيراد ملف</button>
         <button class="btn btn-ghost" id="btnAdd2">إضافة حالة يدويًا</button>
@@ -210,7 +213,7 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ re
 function uid(){ return 'l'+Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
 function stageOf(k){ for(var i=0;i<STAGES.length;i++){ if(STAGES[i].k===k) return STAGES[i]; } return STAGES[0]; }
 
-var state = { leads: [], q:'', stage:'all', type:'all', sort:'recent', open:null };
+var state = { leads: [], q:'', stage:'all', type:'all', country:'all', sort:'recent', open:null };
 
 function load(){
   try{
@@ -219,23 +222,32 @@ function load(){
       var legacy = localStorage.getItem(LEGACY_KEY);
       if(legacy){ raw = legacy; try{ localStorage.setItem(KEY, legacy); }catch(e2){} }
     }
-    if(raw){ var d = JSON.parse(raw); if(d && Array.isArray(d.leads)) state.leads = d.leads; }
+    if(raw){ var d = JSON.parse(raw); if(d && Array.isArray(d.leads)) state.leads = d.leads.map(function(l){ return normLead(l); }).filter(Boolean); }
   }catch(e){}
 }
 function save(){
   try{ localStorage.setItem(KEY, JSON.stringify({leads:state.leads})); }catch(e){ toast('تعذّر الحفظ في المتصفح'); }
 }
 
-function intlPhone(p){
+function intlPhone(p, country){
   var d = String(p||'').replace(/\D/g,'');
   if(!d) return '';
   if(d.indexOf('00')===0) d = d.slice(2);
-  if(d.indexOf('966')===0) return d;
-  if(d.charAt(0)==='0') return '966'+d.slice(1);
-  if(d.length===9 && d.charAt(0)==='5') return '966'+d;
+  var code = dialCode(country), i, c;
+  for(i=0;i<DIAL_CODES.length;i++){ c=DIAL_CODES[i]; if(d.indexOf(c)===0 && d.length > c.length+5) return d; }
+  if(d.charAt(0)==='0') return code + d.slice(1);
+  if(code==='966' && d.length===9 && d.charAt(0)==='5') return '966'+d;
+  if(code!=='966' && d.length>=7 && d.length<=10) return code + d;
   return d;
 }
-function fmtPhone(p){ var i = intlPhone(p); if(i.indexOf('966')===0 && i.length>=11) return '0'+i.slice(3); return String(p||''); }
+function fmtPhone(p, country){
+  var i = intlPhone(p, country);
+  if(!i) return String(p||'');
+  if(i.indexOf('966')===0 && i.length>=11) return '0'+i.slice(3);
+  var code = dialCode(country);
+  if(code!=='966' && i.indexOf(code)===0) return '+'+i;
+  return String(p||'');
+}
 function num(v){ var n = parseFloat(String(v==null?'':v).replace(/[^\d.]/g,'')); return isFinite(n)?n:null; }
 function timeAgo(iso){
   var d = new Date(iso); if(isNaN(d)) return '';
@@ -274,8 +286,49 @@ var HEADER_MAP = {
   rating:  ['التقييم','تقييم','rating','stars','score'],
   reviews: ['عدد المراجعات','المراجعات','مراجعات','reviews','review count','review_count','reviews_count'],
   type:    ['نوع النشاط','النوع','التصنيف','type','category','niche'],
+  country: ['الدولة','البلد','دولة','بلد','country','country name'],
   maps:    ['رابط الخريطة','رابط النشاط','الخريطة','رابط خرائط جوجل','maps link','maps','map link','map','google maps','url','link']
 };
+var COUNTRY_CODES = {
+  'السعوديه':{code:'966',flag:'SA'}, 'saudi arabia':{code:'966',flag:'SA'}, 'ksa':{code:'966',flag:'SA'}, 'sa':{code:'966',flag:'SA'},
+  'مصر':{code:'20',flag:'EG'}, 'egypt':{code:'20',flag:'EG'},
+  'السويد':{code:'46',flag:'SE'}, 'sweden':{code:'46',flag:'SE'}, 'se':{code:'46',flag:'SE'},
+  'الامارات':{code:'971',flag:'AE'}, 'الامارات العربيه المتحده':{code:'971',flag:'AE'}, 'uae':{code:'971',flag:'AE'}, 'united arab emirates':{code:'971',flag:'AE'},
+  'الكويت':{code:'965',flag:'KW'}, 'kuwait':{code:'965',flag:'KW'},
+  'قطر':{code:'974',flag:'QA'}, 'qatar':{code:'974',flag:'QA'},
+  'البحرين':{code:'973',flag:'BH'}, 'bahrain':{code:'973',flag:'BH'},
+  'عمان':{code:'968',flag:'OM'}, 'سلطنه عمان':{code:'968',flag:'OM'}, 'oman':{code:'968',flag:'OM'},
+  'الاردن':{code:'962',flag:'JO'}, 'jordan':{code:'962',flag:'JO'},
+  'المغرب':{code:'212',flag:'MA'}, 'morocco':{code:'212',flag:'MA'},
+  'الجزائر':{code:'213',flag:'DZ'}, 'algeria':{code:'213',flag:'DZ'},
+  'تونس':{code:'216',flag:'TN'}, 'tunisia':{code:'216',flag:'TN'},
+  'ليبيا':{code:'218',flag:'LY'}, 'libya':{code:'218',flag:'LY'},
+  'السودان':{code:'249',flag:'SD'}, 'sudan':{code:'249',flag:'SD'},
+  'لبنان':{code:'961',flag:'LB'}, 'lebanon':{code:'961',flag:'LB'},
+  'العراق':{code:'964',flag:'IQ'}, 'iraq':{code:'964',flag:'IQ'},
+  'فلسطين':{code:'970',flag:'PS'}, 'palestine':{code:'970',flag:'PS'},
+  'تركيا':{code:'90',flag:'TR'}, 'turkey':{code:'90',flag:'TR'},
+  'امريكا':{code:'1',flag:'US'}, 'الولايات المتحده':{code:'1',flag:'US'}, 'usa':{code:'1',flag:'US'}, 'united states':{code:'1',flag:'US'},
+  'بريطانيا':{code:'44',flag:'GB'}, 'المملكه المتحده':{code:'44',flag:'GB'}, 'uk':{code:'44',flag:'GB'}, 'united kingdom':{code:'44',flag:'GB'},
+  'المانيا':{code:'49',flag:'DE'}, 'germany':{code:'49',flag:'DE'},
+  'فرنسا':{code:'33',flag:'FR'}, 'france':{code:'33',flag:'FR'},
+  'هولندا':{code:'31',flag:'NL'}, 'netherlands':{code:'31',flag:'NL'},
+  'النرويج':{code:'47',flag:'NO'}, 'norway':{code:'47',flag:'NO'},
+  'الدنمارك':{code:'45',flag:'DK'}, 'denmark':{code:'45',flag:'DK'},
+  'فنلندا':{code:'358',flag:'FI'}, 'finland':{code:'358',flag:'FI'},
+  'اسبانيا':{code:'34',flag:'ES'}, 'spain':{code:'34',flag:'ES'},
+  'ايطاليا':{code:'39',flag:'IT'}, 'italy':{code:'39',flag:'IT'},
+  'كندا':{code:'1',flag:'CA'}, 'canada':{code:'1',flag:'CA'}
+};
+var DIAL_CODES = ['966','46','20','971','965','974','973','968','962','212','213','216','218','249','961','964','970','90','44','49','33','31','47','45','358','34','39','1'];
+function countryInfo(c){ return COUNTRY_CODES[normH(c)] || null; }
+function dialCode(c){ var i = countryInfo(c); return i ? i.code : '966'; }
+function flagOf(c){ var i = countryInfo(c); return i ? i.flag : ''; }
+function countryBadge(c){
+  var v = String(c||'').trim(); if(!v) return '';
+  var f = flagOf(v);
+  return '<span class="chip country">'+(f?'<b class="cc">'+esc(f)+'</b> ':'')+esc(v)+'</span>';
+}
 function normH(h){
   return String(h||'').toLowerCase().replace(/[إأآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/[^\w\u0600-\u06FF ]/g,' ').replace(/\s+/g,' ').trim();
 }
@@ -297,6 +350,7 @@ function mapRows(rows){
     rating: findCol(first, HEADER_MAP.rating),
     reviews: findCol(first, HEADER_MAP.reviews),
     type: findCol(first, HEADER_MAP.type),
+    country: findCol(first, HEADER_MAP.country),
     maps: findCol(first, HEADER_MAP.maps),
     stage: findCol(first, ['المرحلة','مرحلة الحالة','stage','status']),
     note: findCol(first, ['آخر ملاحظة','اخر ملاحظة','ملاحظة','ملاحظات','last note','last_note','note'])
@@ -320,11 +374,17 @@ function mapRows(rows){
     if(stageRaw){
       STAGES.forEach(function(st){ if(st.label === stageRaw || st.k === stageRaw.toLowerCase()) stageKey = st.k; });
     }
-    return { name:g(use.name), phone:g(use.phone), rating:num(g(use.rating)), reviews:num(g(use.reviews)), type:g(use.type), mapsUrl:g(use.maps), extra: extra, stage: stageKey, lastNote: String(g(use.note)).trim() };
+    return { name:g(use.name), phone:g(use.phone), rating:num(g(use.rating)), reviews:num(g(use.reviews)), type:g(use.type), country:g(use.country), mapsUrl:g(use.maps), extra: extra, stage: stageKey, lastNote: String(g(use.note)).trim() };
   }).filter(function(l){ return l.name || l.phone || l.mapsUrl; });
   return {leads: out, header: hasHeader, cols: use, extraLabels: extraCols.map(function(c){ return c.label; })};
 }
-function keyOf(l){ return (intlPhone(l.phone)||'') + '|' + String(l.mapsUrl||'').toLowerCase() + '|' + String(l.name||'').toLowerCase(); }
+function phoneSig(p){
+  var d = String(p||'').replace(/\D/g,'');
+  if(d.indexOf('00')===0) d = d.slice(2);
+  d = d.replace(/^0+/,'');
+  return d ? d.slice(-9) : '';
+}
+function keyOf(l){ return phoneSig(l.phone) + '|' + String(l.mapsUrl||'').toLowerCase() + '|' + String(l.name||'').toLowerCase(); }
 function insertParsed(parsed){
   var added=0, dup=0, updated=0, extraKeys = {};
   var seen = {}, byKey = {};
@@ -343,6 +403,7 @@ function insertParsed(parsed){
             target.extra[ek] = nv; extraKeys[ek] = 1; updated++;
           }
         });
+        if(p.country && !String(target.country==null?'':target.country).trim()){ target.country = p.country; updated++; }
         if(p.stage && p.stage !== 'new' && (!target.stage || target.stage === 'new')) target.stage = p.stage;
         if(p.lastNote && !(target.notes && target.notes.length)) target.notes = [{id:uid(), text:String(p.lastNote), at:new Date().toISOString()}];
       }
@@ -355,7 +416,7 @@ function insertParsed(parsed){
     if(p.lastNote) notes.push({id:uid(), text:String(p.lastNote), at:new Date().toISOString()});
     state.leads.push({
       id:uid(), name:p.name||'(بدون اسم)', phone:p.phone||'', rating:p.rating, reviews:p.reviews,
-      type:p.type||'', mapsUrl:p.mapsUrl||'', stage:(p.stage||'new'), notes:notes, extra: extra,
+      type:p.type||'', country:p.country||'', mapsUrl:p.mapsUrl||'', stage:(p.stage||'new'), notes:notes, extra: extra,
       createdAt:new Date().toISOString(), updatedAt:new Date().toISOString()
     });
     added++;
@@ -399,9 +460,12 @@ function normLead(x){
       if(v != null && String(v).trim()) extra[String(k).trim()] = String(v).trim();
     });
   }
+  var country = String(x.country==null?'':x.country).trim();
+  if(!country){ var lk = ['الدولة','البلد','دولة','بلد']; for(var q=0;q<lk.length;q++){ if(extra[lk[q]]){ country = extra[lk[q]]; delete extra[lk[q]]; break; } } }
   return {
     id: x.id ? String(x.id) : uid(),
     extra: extra,
+    country: country,
     name: name || '(بدون اسم)',
     phone: phone,
     rating: (x.rating==null || x.rating==='') ? null : num(x.rating),
@@ -523,13 +587,26 @@ function renderTypeFilter(){
   sel.innerHTML = '<option value="all">كل الأنواع</option>' + ts.map(function(t){ return '<option value="'+esc(t)+'">'+esc(t)+'</option>'; }).join('');
   sel.value = ts.indexOf(cur)>=0 ? cur : 'all';
 }
+function countriesList(){
+  var seen = {}, out = [];
+  state.leads.forEach(function(l){ var c = String(l.country||'').trim(); if(c && !seen[c]){ seen[c]=1; out.push(c); } });
+  return out.sort(function(a,b){ return a.localeCompare(b,'ar'); });
+}
+function renderCountryFilter(){
+  var sel = $('#countryFilter'); if(!sel) return;
+  var cs = countriesList(), cur = state.country;
+  sel.innerHTML = '<option value="all">كل الدول</option>' + cs.map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('');
+  sel.value = cs.indexOf(cur)>=0 ? cur : 'all';
+  if(sel.value !== cur) state.country = 'all';
+}
 function visible(){
   var list = state.leads.slice();
   if(state.stage!=='all') list = list.filter(function(l){ return l.stage===state.stage; });
+  if(state.country!=='all') list = list.filter(function(l){ return String(l.country||'').trim()===state.country; });
   if(state.type!=='all') list = list.filter(function(l){ return l.type===state.type; });
   var q = state.q.trim().toLowerCase();
   if(q) list = list.filter(function(l){
-    var hay = String(l.name||'') + ' ' + String(l.phone||'') + ' ' + String(l.type||'');
+    var hay = String(l.name||'') + ' ' + String(l.phone||'') + ' ' + String(l.type||'') + ' ' + String(l.country||'');
     var ex = l.extra || {};
     Object.keys(ex).forEach(function(k){ hay += ' ' + String(ex[k]==null?'':ex[k]); });
     return hay.toLowerCase().indexOf(q)>=0;
@@ -576,10 +653,10 @@ function renderGrid(){
     var st = stageOf(l.stage), notes = l.notes||[], last = notes.length ? notes[notes.length-1] : null;
     return '<article class="card" data-open="'+l.id+'">' +
       '<div class="card-top"><h3>'+esc(l.name)+'</h3><span class="chip stage" style="background:'+st.color+'">'+st.label+'</span></div>' +
-      '<div class="meta">'+(l.type?'<span class="chip">'+esc(l.type)+'</span>':'')+
+      '<div class="meta">'+(l.type?'<span class="chip">'+esc(l.type)+'</span>':'')+countryBadge(l.country)+
         (l.rating!=null?'<span>★ <b>'+l.rating+'</b></span>':'')+
         (l.reviews!=null?'<span><b>'+l.reviews+'</b> مراجعة</span>':'')+'</div>' +
-      '<div class="meta"><span class="phone">'+esc(fmtPhone(l.phone)||'بدون رقم')+'</span></div>' +
+      '<div class="meta"><span class="phone">'+esc(fmtPhone(l.phone, l.country)||'بدون رقم')+'</span></div>' +
       socialChips(l) +
       (last?'<div class="hint">ملاحظة: '+esc(last.text.slice(0,70))+(last.text.length>70?'…':'')+'</div>':'<div class="hint">بدون ملاحظات</div>') +
       '<div class="card-foot">'+stageSelect(l)+'<button class="btn btn-soft btn-sm" data-open="'+l.id+'">التفاصيل</button></div>' +
@@ -592,7 +669,7 @@ function renderGrid(){
 
 /* ---------- detail ---------- */
 function contactLinks(l){
-  var intl = intlPhone(l.phone), name = encodeURIComponent(l.name||'');
+  var intl = intlPhone(l.phone, l.country), name = encodeURIComponent(l.name||'');
   return [
     {k:'wa',   label:'واتساب',   mark:'W',  color:'#25d366', href: intl?('https://wa.me/'+intl):''},
     {k:'call', label:'اتصال',    mark:'C',  color:'#0f766e', href: intl?('tel:+'+intl):''},
@@ -638,8 +715,9 @@ function openLead(id){
         '<p class="hint" style="margin:10px 0 0">واتساب والاتصال والرسائل وتيليجرام تفتح برقم الجوال. X وانستقرام وسناب وتيك توك تفتح بحث بالاسم داخل التطبيق.</p>'+
       '</div>'+
       '<div class="block"><h4>بيانات الحالة</h4><div class="facts">'+
-        '<div class="fact"><span>رقم الجوال</span><b class="phone">'+esc(fmtPhone(l.phone)||'—')+'</b></div>'+
+        '<div class="fact"><span>رقم الجوال</span><b class="phone">'+esc(fmtPhone(l.phone, l.country)||'—')+'</b></div>'+
         '<div class="fact"><span>نوع النشاط</span><b>'+esc(l.type||'—')+'</b></div>'+
+        '<div class="fact"><span>الدولة</span><b>'+esc(l.country||'—')+'</b></div>'+
         '<div class="fact"><span>التقييم</span><b>'+(l.rating!=null?'★ '+l.rating:'—')+'</b></div>'+
         '<div class="fact"><span>عدد المراجعات</span><b>'+(l.reviews!=null?l.reviews:'—')+'</b></div>'+
         '<div class="fact" style="grid-column:1/-1"><span>رابط الخريطة</span><b>'+(l.mapsUrl ? '<a href="'+esc(l.mapsUrl)+'" target="_blank" rel="noopener" style="color:var(--accent)">رابط خريطة جوجل ↗</a>' : '—')+'</b></div>'+
@@ -682,7 +760,7 @@ function closeModal(){ $('#modal').classList.remove('on'); $('#modalBox').innerH
 
 function leadForm(l){
   var isNew = !l;
-  l = l || {name:'',phone:'',rating:null,reviews:null,type:'',mapsUrl:'',stage:'new'};
+  l = l || {name:'',phone:'',rating:null,reviews:null,type:'',country:'',mapsUrl:'',stage:'new'};
   openModal(
     '<div class="modal-head"><h3 style="flex:1;font-size:18px">'+(isNew?'حالة جديدة':'تعديل الحالة')+'</h3><button class="icon-btn" data-close-modal="1">✕</button></div>'+
     '<form class="modal-body" id="leadForm" onsubmit="return false">'+
@@ -692,6 +770,8 @@ function leadForm(l){
         '<div class="field"><label>نوع النشاط</label><input name="type" value="'+esc(l.type)+'" list="typesDL" placeholder="مغسلة سيارات">'+
         '<datalist id="typesDL">'+typesList().map(function(t){ return '<option value="'+esc(t)+'">'; }).join('')+'</datalist></div>'+
       '</div>'+
+      '<div class="field"><label>الدولة</label><input name="country" value="'+esc(l.country||'')+'" list="countriesDL" placeholder="السعودية">'+
+      '<datalist id="countriesDL">'+countriesList().concat(['السعودية','مصر','السويد','الإمارات','الكويت','قطر','البحرين','عمان','الأردن','المغرب']).filter(function(v,i,a){ return a.indexOf(v)===i; }).map(function(c){ return '<option value="'+esc(c)+'">'; }).join('')+'</datalist></div>'+
       '<div class="two">'+
         '<div class="field"><label>التقييم</label><input name="rating" value="'+(l.rating!=null?l.rating:'')+'" inputmode="decimal" placeholder="4.8"></div>'+
         '<div class="field"><label>عدد المراجعات</label><input name="reviews" value="'+(l.reviews!=null?l.reviews:'')+'" inputmode="numeric" placeholder="312"></div>'+
@@ -711,7 +791,7 @@ function importModal(){
     '<div class="modal-head"><h3 style="flex:1;font-size:18px">استيراد ملف الليدز</h3><button class="icon-btn" data-close-modal="1">✕</button></div>'+
     '<div class="modal-body">'+
       '<div class="drop" id="drop"><b>اسحب ملف Excel أو CSV أو نسخة JSON هنا أو اختر ملف</b>'+
-      '<small>يقبل xlsx و csv و json · استعادة نسخة JSON تحافظ على المراحل والملاحظات · الأعمدة: اسم النشاط، رقم الجوال، التقييم، عدد المراجعات، نوع النشاط، رابط الخريطة</small>'+
+      '<small>يقبل xlsx و csv و json · استعادة نسخة JSON تحافظ على المراحل والملاحظات · الأعمدة: اسم النشاط، رقم الجوال، التقييم، عدد المراجعات، نوع النشاط، الدولة، رابط الخريطة</small>'+
       '<div style="margin-top:12px"><input type="file" id="fileInput" accept=".csv,.xlsx,.xls,.json,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none">'+
       '<button class="btn btn-soft" id="pickFile">اختيار ملف</button></div></div>'+
       '<div><label style="margin-bottom:6px">أو الصق محتوى CSV</label>'+
@@ -810,7 +890,7 @@ function importModal(){
 }
 
 /* ---------- actions ---------- */
-function renderAll(){ renderStats(); renderTypeFilter(); renderGrid(); }
+function renderAll(){ renderStats(); renderCountryFilter(); renderTypeFilter(); renderGrid(); }
 
 function saveLead(){
   var f = $('#leadForm'); if(!f) return;
@@ -819,7 +899,7 @@ function saveLead(){
   if(!name){ toast('اسم النشاط مطلوب'); return; }
   var id = String(fd.get('id')||'');
   var base = {
-    name:name, phone:String(fd.get('phone')||'').trim(), type:String(fd.get('type')||'').trim(),
+    name:name, phone:String(fd.get('phone')||'').trim(), type:String(fd.get('type')||'').trim(), country:String(fd.get('country')||'').trim(),
     rating:num(fd.get('rating')), reviews:num(fd.get('reviews')),
     mapsUrl:String(fd.get('mapsUrl')||'').trim(), stage:String(fd.get('stage')||'new'),
     updatedAt:new Date().toISOString()
@@ -873,10 +953,10 @@ function extraLabels(){
 }
 function exportRows(){
   var extras = extraLabels();
-  var rows = [['اسم النشاط','رقم الجوال','التقييم','عدد المراجعات','نوع النشاط','رابط الخريطة','المرحلة','آخر ملاحظة'].concat(extras)];
+  var rows = [['اسم النشاط','رقم الجوال','التقييم','عدد المراجعات','نوع النشاط','الدولة','رابط الخريطة','المرحلة','آخر ملاحظة'].concat(extras)];
   state.leads.forEach(function(l){
     var n = (l.notes||[]).slice(-1)[0];
-    var base = [l.name, fmtPhone(l.phone), (l.rating==null?'':l.rating), (l.reviews==null?'':l.reviews), l.type||'', l.mapsUrl||'', stageOf(l.stage).label, n?n.text:''];
+    var base = [l.name, fmtPhone(l.phone, l.country), (l.rating==null?'':l.rating), (l.reviews==null?'':l.reviews), l.type||'', l.country||'', l.mapsUrl||'', stageOf(l.stage).label, n?n.text:''];
     extras.forEach(function(k){ base.push((l.extra && l.extra[k]) ? l.extra[k] : ''); });
     rows.push(base);
   });
@@ -895,7 +975,7 @@ function exportCSV(){
 function exportXLSX(){
   loadXLSX().then(function(XLSX){
     var ws = XLSX.utils.aoa_to_sheet(exportRows());
-    ws['!cols'] = [{wch:28},{wch:16},{wch:10},{wch:14},{wch:18},{wch:46},{wch:14},{wch:40}];
+    ws['!cols'] = [{wch:28},{wch:16},{wch:10},{wch:14},{wch:18},{wch:14},{wch:46},{wch:14},{wch:40}];
     var wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'الحالات');
     XLSX.writeFile(wb, 'leads-'+new Date().toISOString().slice(0,10)+'.xlsx');
@@ -976,6 +1056,7 @@ document.addEventListener('change', function(e){
     save(); renderAll();
     return;
   }
+  if(e.target.id==='countryFilter'){ state.country = e.target.value; renderGrid(); return; }
   if(e.target.id==='typeFilter'){ state.type = e.target.value; renderGrid(); return; }
   if(e.target.id==='sortSel'){ state.sort = e.target.value; renderGrid(); return; }
 });
