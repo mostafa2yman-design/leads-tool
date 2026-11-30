@@ -69,6 +69,7 @@ select{background:#fff;border:1px solid var(--line);border-radius:12px;padding:1
 .icard{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px;display:flex;flex-direction:column;gap:10px}
 .icard h3{font-size:18px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .igrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.igrid.four{grid-template-columns:repeat(4,1fr)}
 .ifig{background:#f8fafc;border:1px solid var(--line);border-radius:12px;padding:8px 10px;text-align:center}
 .ifig b{display:block;font-size:20px;line-height:1.3}
 .ifig span{font-size:11.5px;color:var(--muted);line-height:1.35;display:block}
@@ -232,7 +233,7 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ re
 function uid(){ return 'l'+Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
 function stageOf(k){ for(var i=0;i<STAGES.length;i++){ if(STAGES[i].k===k) return STAGES[i]; } return STAGES[0]; }
 
-var state = { leads: [], q:'', stage:'all', type:'all', country:'all', sort:'recent', open:null, view:'leads' };
+var state = { leads: [], q:'', stage:'all', type:'all', country:'all', sort:'recent', open:null, view:'leads', lastImport:null };
 
 function load(){
   try{
@@ -241,11 +242,11 @@ function load(){
       var legacy = localStorage.getItem(LEGACY_KEY);
       if(legacy){ raw = legacy; try{ localStorage.setItem(KEY, legacy); }catch(e2){} }
     }
-    if(raw){ var d = JSON.parse(raw); if(d && Array.isArray(d.leads)) state.leads = d.leads.map(function(l){ return normLead(l); }).filter(Boolean); }
+    if(raw){ var d = JSON.parse(raw); if(d && Array.isArray(d.leads)) state.leads = d.leads.map(function(l){ return normLead(l); }).filter(Boolean); if(d && d.lastImport) state.lastImport = d.lastImport; }
   }catch(e){}
 }
 function save(){
-  try{ localStorage.setItem(KEY, JSON.stringify({leads:state.leads})); }catch(e){ toast('تعذّر الحفظ في المتصفح'); }
+  try{ localStorage.setItem(KEY, JSON.stringify({leads:state.leads, lastImport:state.lastImport})); }catch(e){ toast('تعذّر الحفظ في المتصفح'); }
 }
 
 function intlPhone(p, country){
@@ -300,6 +301,15 @@ function parseCSV(text){
   return rows.filter(function(r){ return r.some(function(v){ return String(v).trim()!==''; }); });
 }
 var SITE_COL = /(موقع|الموقع|website|site|url|صفحة|صفحه|landing)/i;
+var SOCIAL_COL = /(انستقرام|انستجرام|انستغرام|instagram|فيسبوك|فيس بوك|facebook|تيك ?توك|tiktok|سناب|snapchat|تويتر|twitter|linkedin|لينكد|يوتيوب|youtube|واتس|whatsapp|تلجرام|telegram)/i;
+var SOCIAL_URL = /(instagram\.com|facebook\.com|fb\.com|tiktok\.com|snapchat\.com|x\.com|twitter\.com|linkedin\.com|youtube\.com|youtu\.be|wa\.me|whatsapp\.com|t\.me|linktr\.ee|linktree|beacons\.ai)/i;
+function isSiteCol(label){ var t = String(label||''); return SITE_COL.test(t) && !SOCIAL_COL.test(t); }
+function looksLikeSite(v){
+  var s = String(v==null?'':v).trim();
+  if(!s || /\s/.test(s)) return false;
+  if(SOCIAL_URL.test(s)) return false;
+  return /[\w\u0600-\u06FF-]+(\.[\w\u0600-\u06FF-]+)+/.test(s);
+}
 var HEADER_MAP = {
   name:    ['اسم النشاط','النشاط','الاسم','اسم','name','business','business name','title'],
   phone:   ['رقم التليفون','التليفون','تليفون','الجوال','رقم الجوال','الهاتف','phone','phone number','mobile','tel'],
@@ -387,7 +397,7 @@ function mapRows(rows){
     }
   }
   var siteCol = 0;
-  for(var si=0; si<extraCols.length; si++){ if(SITE_COL.test(extraCols[si].label)) siteCol = 1; }
+  for(var si=0; si<extraCols.length; si++){ if(isSiteCol(extraCols[si].label)) siteCol = 1; }
   var out = body.map(function(r){
     var g = function(i){ return (i>=0 && i<r.length) ? String(r[i]||'').trim() : ''; };
     var extra = {};
@@ -861,7 +871,7 @@ function importModal(){
         pending = null; pendingBackup = r.backup; showBackup(r.backup);
       } else {
         resetRestore(); pending = r.rows;
-        box.textContent = 'الملف جاهز: ' + Math.max(r.rows.length-1,0) + ' صف تقريبًا. اضغط استيراد.';
+        box.textContent = 'الملف جاهز: ' + Math.max(r.rows.length-1,0) + ' صف بيانات. اضغط استيراد.';
       }
     }).catch(function(){
       if(attempt < 1){ setTimeout(function(){ handleFile(f, attempt+1); }, 350); return; }
@@ -903,7 +913,10 @@ function importModal(){
     }
     var rows = pending || (txt ? parseCSV(txt) : null);
     if(!rows){ toast('اختر ملف أو الصق المحتوى'); return; }
+    var parsedFile = (fi.files && fi.files[0] && fi.files[0].name) || 'ملف ملصوق';
     var r = insertParsed(mapRows(rows).leads);
+    state.lastImport = { name: parsedFile, at: Date.now(), rows: r.total };
+    save();
     box.classList.add('on');
     box.textContent = 'تم استيراد '+r.added+' حالة'+(r.dup?' · تجاهلنا '+r.dup+' مكررة':'')+(r.updated?' · حدّثنا '+r.updated+' خانة في الحالات الموجودة':'')+' · إجمالي الصفوف '+r.total+(r.extraCols?' · '+r.extraCols+' عمود إضافي':'');
     pending = null;
@@ -1128,6 +1141,7 @@ var INSIGHTS = {
   ]
 };
 function fmtNum(n){ return Math.round(n).toLocaleString('en-US'); }
+function fmtDay(ms){ try{ return new Date(ms).toLocaleDateString('ar-EG-u-nu-latn',{day:'numeric',month:'long',year:'numeric'}); }catch(e){ return ''; } }
 function roundMoney(n){
   if(!isFinite(n) || n <= 0) return 0;
   if(n < 100) return Math.round(n);
@@ -1162,9 +1176,9 @@ function countryStats(name){
     if(String(l.phone||'').replace(/\D/g,'')) phone++;
     var ex = l.extra || {}, hasSite = false, hasCol = (l.siteCol === 1);
     Object.keys(ex).forEach(function(key){
-      if(!SITE_COL.test(key)) return;
+      if(!isSiteCol(key)) return;
       hasCol = true;
-      if(String(ex[key]==null?'':ex[key]).trim()) hasSite = true;
+      if(looksLikeSite(ex[key])) hasSite = true;
     });
     if(hasCol){ siteKnown++; if(!hasSite) noSite++; }
     if(l.rating != null){ ratingSum += l.rating; ratingN++; }
@@ -1197,8 +1211,9 @@ function renderInsights(){
     var low = base * INSIGHTS.convLow * myLow;
     var high = base * INSIGHTS.convHigh * myHigh;
     var noSiteCell = s.siteKnown ? s.noSite : (s.n ? '—' : 0);
+    var li = state.lastImport;
     var srcLine = st.src === 'live'
-      ? 'الأرقام من الليدز المستوردة في البرنامج ('+s.n+' ليد). استورد ملف جديد وهتتحدث لوحدها.'
+      ? 'الأرقام من الليدز المستوردة في البرنامج ('+s.n+' ليد)'+(li && li.name ? ' — آخر ملف: '+esc(li.name)+(li.at ? ' · '+esc(fmtDay(li.at)) : '') : '')+'. استورد ملف جديد وهتتحدث لوحدها.'
       : (st.src === 'file'
         ? 'الأرقام من ملف: '+esc(s.name||'ملف ليدز')+(s.date ? ' · '+esc(s.date) : '')
         : 'لسه مفيش ملف محلّل للدولة دي. ابعت ملف الليدز وأنا أعد العملاء وأحللهم وأحدّث الأرقام والعائد.');
@@ -1210,10 +1225,11 @@ function renderInsights(){
     return '<article class="icard">' +
       '<h3>'+countryBadge(r.country)+' <span style="font-size:15px;font-weight:700">'+esc(r.country)+'</span>' +
         (s.n ? '<span class="chip" style="margin-inline-start:auto">'+(st.src === 'live' ? 'في البرنامج: ' : 'من ملف: ')+s.n+'</span>' : '') + '</h3>' +
-      '<div class="igrid">' +
+      '<div class="igrid'+(s.siteKnown ? ' four' : '')+'">' +
         '<div class="ifig"><b>'+s.n+'</b><span>نشاط في الملف</span></div>' +
         '<div class="ifig"><b>'+s.phone+'</b><span>فيهم تليفون</span></div>' +
         '<div class="ifig"><b>'+noSiteCell+'</b><span>بدون موقع</span></div>' +
+        (s.siteKnown ? '<div class="ifig"><b>'+(s.n - s.noSite)+'</b><span>عندهم موقع</span></div>' : '') +
       '</div>' +
       nicheLine(s) +
       '<div class="irow"><span class="lbl">حجم السوق</span><b>'+esc(r.market.value)+'</b>' +
@@ -1235,7 +1251,7 @@ function renderInsights(){
       '<button class="btn btn-ghost btn-sm" id="btnBackLeads" style="margin-inline-start:auto">رجوع للليدز</button></div>' +
     '<div class="ins-note"><b style="color:var(--ink)">إزاي تقرا الأرقام:</b> أرقام العملاء (نشاط / فيهم تليفون / بدون موقع) بتتحسب من ملف الليدز نفسه — استورده في البرنامج فيتحسب لوحده، أو ابعتهولي وأنا أعد العملاء وأحللهم وأحدّث الأرقام هنا. أرقام السوق وسعر السوق من مصادر منشورة، ومعاها اللينك والتاريخ. العائد المتوقع تقديري — محسوب على إن سعرك نص سعر السوق وبافتراض تحويل 5–10% من الفرص، فخده كمدى مش كرقم مؤكد. تحويل الدولار والجنيه المصري بأسعار صرف يوم '+esc(INSIGHTS.fx.date)+' من '+esc(INSIGHTS.fx.src)+'، وبتتغير كل يوم. الأرقام بتتحدث كل شهر.</div>' +
     '<div class="icards">'+cards+'</div>' +
-    '<div class="ins-foot">الدول الجاهزة دلوقتي: السعودية، المغرب، تونس. ابعت ملف ليدز أي دولة تانية وأنا أضيفها بنفس التحليل.</div>';
+    '<div class="ins-foot">الدول الجاهزة دلوقتي: السعودية، المغرب، تونس. ابعت ملف ليدز أي دولة تانية وأنا أضيفها بنفس التحليل.<br><span style="font-size:11.5px;color:var(--muted)">نسخة البرنامج: 1 ديسمبر 2026 — لو الأرقام عندك مختلفة، اعمل تحديث قوي للصفحة (Ctrl+Shift+R).</span></div>';
 }
 function setView(v){
   state.view = v;
