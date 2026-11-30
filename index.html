@@ -1129,6 +1129,13 @@ function roundMoney(n){
 }
 function toUSD(amount, code){ var r = INSIGHTS.fx.usd[code]; return r ? amount / r : NaN; }
 function toEGP(amount, code){ var r = INSIGHTS.fx.usd[code]; return r ? (amount / r) * INSIGHTS.fx.usd.EGP : NaN; }
+function fmtCust(n){ return (Math.round(n*100)/100).toLocaleString('en-US'); }
+function custLine(noSite){
+  var lo = noSite * INSIGHTS.convLow, hi = noSite * INSIGHTS.convHigh;
+  var loW = Math.ceil(lo), hiW = Math.ceil(hi);
+  if(hiW <= loW) hiW = loW + 1;
+  return '<span class="hint" style="flex-basis:100%">عدد العملاء اللي لازم تحوّلهم: <span dir="ltr" style="display:inline-block">'+fmtCust(lo)+' – '+fmtCust(hi)+'</span> عميل، يعني <span dir="ltr" style="display:inline-block">'+loW+' – '+hiW+'</span> عملاء كاملين من '+noSite+' فرصة.</span>';
+}
 function fxLine(low, high, code){
   var uL = roundMoney(toUSD(low, code)), uH = roundMoney(toUSD(high, code));
   var eL = roundMoney(toEGP(low, code)), eH = roundMoney(toEGP(high, code));
@@ -1164,7 +1171,7 @@ function renderInsights(){
       '<div class="irow"><span class="lbl">سعرك (نص سوق)</span><b><span dir="ltr" style="display:inline-block">'+fmtNum(myLow)+' – '+fmtNum(myHigh)+'</span> '+esc(r.cur)+'</b>' +
         '<span class="hint" style="flex-basis:100%">'+fxLine(myLow, myHigh, r.code)+' · نص سعر السوق المنشور، وده اللي العائد محسوب عليه.</span></div>' +
       '<div class="irow est"><span class="lbl">العائد المتوقع من الملف (تقديري)</span><b><span dir="ltr" style="display:inline-block">'+fmtNum(low)+' – '+fmtNum(high)+'</span> '+esc(r.cur)+'</b>' +
-        '<span class="hint" style="flex-basis:100%">لو حوّلت <span dir="ltr" style="display:inline-block">5–10%</span> من الـ'+r.file.noSite+' فرصة، بسعرك <span dir="ltr" style="display:inline-block">'+fmtNum(myLow)+'–'+fmtNum(myHigh)+'</span> '+esc(r.cur)+' (نص سعر السوق). '+fxLine(low, high, r.code)+' · ده مش وعد، ده مدى تقديري.</span></div>' +
+        '<span class="hint" style="flex-basis:100%">لو حوّلت <span dir="ltr" style="display:inline-block">5–10%</span> من الـ'+r.file.noSite+' فرصة، بسعرك <span dir="ltr" style="display:inline-block">'+fmtNum(myLow)+'–'+fmtNum(myHigh)+'</span> '+esc(r.cur)+' (نص سعر السوق). '+fxLine(low, high, r.code)+' · ده مش وعد، ده مدى تقديري.</span>' + custLine(r.file.noSite) + '</div>' +
       '<p class="hint" style="margin:0">'+esc(r.note)+'</p>' +
       '<span class="hint" style="font-size:11.5px">مصدر أرقام الملف: '+esc(r.file.src)+' · 30 نوفمبر 2026</span>' +
     '</article>';
