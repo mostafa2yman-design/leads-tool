@@ -1093,7 +1093,7 @@ document.addEventListener('keydown', function(e){
 var INSIGHTS = {
   updatedAt: '30 نوفمبر 2026',
   nextUpdate: '30 ديسمبر 2026',
-  convLow: 0.05, convHigh: 0.10,
+  convLow: 0.05, convHigh: 0.10, myPriceFactor: 0.5,
   fx: { date: '30 نوفمبر 2026', src: 'exchangerate-api.com', url: 'https://open.er-api.com/v6/latest/USD',
         usd: { SAR: 3.75, MAD: 10.040897, TND: 3.058293, EGP: 54.686418 } },
   rows: [
@@ -1143,8 +1143,10 @@ function leadsInCountry(name){
 function renderInsights(){
   var box = $('#countries'); if(!box) return;
   var cards = INSIGHTS.rows.map(function(r){
-    var low = r.file.noSite * INSIGHTS.convLow * r.price.low;
-    var high = r.file.noSite * INSIGHTS.convHigh * r.price.high;
+    var myLow = r.price.low * INSIGHTS.myPriceFactor;
+    var myHigh = r.price.high * INSIGHTS.myPriceFactor;
+    var low = r.file.noSite * INSIGHTS.convLow * myLow;
+    var high = r.file.noSite * INSIGHTS.convHigh * myHigh;
     var mine = leadsInCountry(r.country);
     return '<article class="icard">' +
       '<h3>'+countryBadge(r.country)+' <span style="font-size:15px;font-weight:700">'+esc(r.country)+'</span>' +
@@ -1156,11 +1158,13 @@ function renderInsights(){
       '</div>' +
       '<div class="irow"><span class="lbl">حجم السوق</span><b>'+esc(r.market.value)+'</b>' +
         '<a href="'+esc(r.market.url)+'" target="_blank" rel="noopener">'+esc(r.market.src)+' · '+esc(r.market.date)+' ↗</a></div>' +
-      '<div class="irow"><span class="lbl">سعر '+esc(r.price.kind)+'</span><b><span dir="ltr" style="display:inline-block">'+fmtNum(r.price.low)+' – '+fmtNum(r.price.high)+'</span> '+esc(r.cur)+'</b>' +
+      '<div class="irow"><span class="lbl">سعر السوق — '+esc(r.price.kind)+'</span><b><span dir="ltr" style="display:inline-block">'+fmtNum(r.price.low)+' – '+fmtNum(r.price.high)+'</span> '+esc(r.cur)+'</b>' +
         '<a href="'+esc(r.price.url)+'" target="_blank" rel="noopener">'+esc(r.price.src)+' · '+esc(r.price.date)+' ↗</a>' +
         '<span class="hint" style="flex-basis:100%">'+fxLine(r.price.low, r.price.high, r.code)+'</span></div>' +
+      '<div class="irow"><span class="lbl">سعرك (نص سوق)</span><b><span dir="ltr" style="display:inline-block">'+fmtNum(myLow)+' – '+fmtNum(myHigh)+'</span> '+esc(r.cur)+'</b>' +
+        '<span class="hint" style="flex-basis:100%">'+fxLine(myLow, myHigh, r.code)+' · نص سعر السوق المنشور، وده اللي العائد محسوب عليه.</span></div>' +
       '<div class="irow est"><span class="lbl">العائد المتوقع من الملف (تقديري)</span><b><span dir="ltr" style="display:inline-block">'+fmtNum(low)+' – '+fmtNum(high)+'</span> '+esc(r.cur)+'</b>' +
-        '<span class="hint" style="flex-basis:100%">لو حوّلت <span dir="ltr" style="display:inline-block">5–10%</span> من الـ'+r.file.noSite+' فرصة، بسعر <span dir="ltr" style="display:inline-block">'+fmtNum(r.price.low)+'–'+fmtNum(r.price.high)+'</span> '+esc(r.cur)+'. '+fxLine(low, high, r.code)+' · ده مش وعد، ده مدى تقديري.</span></div>' +
+        '<span class="hint" style="flex-basis:100%">لو حوّلت <span dir="ltr" style="display:inline-block">5–10%</span> من الـ'+r.file.noSite+' فرصة، بسعرك <span dir="ltr" style="display:inline-block">'+fmtNum(myLow)+'–'+fmtNum(myHigh)+'</span> '+esc(r.cur)+' (نص سعر السوق). '+fxLine(low, high, r.code)+' · ده مش وعد، ده مدى تقديري.</span></div>' +
       '<p class="hint" style="margin:0">'+esc(r.note)+'</p>' +
       '<span class="hint" style="font-size:11.5px">مصدر أرقام الملف: '+esc(r.file.src)+' · 30 نوفمبر 2026</span>' +
     '</article>';
@@ -1170,7 +1174,7 @@ function renderInsights(){
       '<span class="chip">آخر تحديث: '+esc(INSIGHTS.updatedAt)+'</span>' +
       '<span class="chip">التحديث القادم: '+esc(INSIGHTS.nextUpdate)+'</span>' +
       '<button class="btn btn-ghost btn-sm" id="btnBackLeads" style="margin-inline-start:auto">رجوع للليدز</button></div>' +
-    '<div class="ins-note"><b style="color:var(--ink)">إزاي تقرا الأرقام:</b> أرقام الملف (نشاط / فيهم تليفون / بدون موقع) مقاسة على ملفات الليدز اللي عندك. أرقام السوق من مصادر منشورة، ومعاها اللينك والتاريخ. العائد المتوقع تقديري — حسبناه بافتراض تحويل 5–10% من الفرص بسعر السوق المنشور، فخده كمدى مش كرقم مؤكد. تحويل الدولار والجنيه المصري بأسعار صرف يوم '+esc(INSIGHTS.fx.date)+' من '+esc(INSIGHTS.fx.src)+'، وبتتغير كل يوم. الأرقام بتتحدث كل شهر.</div>' +
+    '<div class="ins-note"><b style="color:var(--ink)">إزاي تقرا الأرقام:</b> أرقام الملف (نشاط / فيهم تليفون / بدون موقع) مقاسة على ملفات الليدز اللي عندك. أرقام السوق من مصادر منشورة، ومعاها اللينك والتاريخ. العائد المتوقع تقديري — حسبناه على أساس إن سعرك نص سعر السوق، وبافتراض تحويل 5–10% من الفرص، فخده كمدى مش كرقم مؤكد. تحويل الدولار والجنيه المصري بأسعار صرف يوم '+esc(INSIGHTS.fx.date)+' من '+esc(INSIGHTS.fx.src)+'، وبتتغير كل يوم. الأرقام بتتحدث كل شهر.</div>' +
     '<div class="icards">'+cards+'</div>' +
     '<div class="ins-foot">الدول الجاهزة دلوقتي: السعودية، المغرب، تونس. باقي الدول العربية جاهزة كملفات، وتتضاف هنا بنفس الطريقة لما تقرر تبدأ فيها.</div>';
 }
