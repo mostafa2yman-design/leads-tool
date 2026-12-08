@@ -141,6 +141,13 @@ label{display:block;font-size:13px;font-weight:700;margin-bottom:5px}
 .result{background:var(--accent-soft);color:#0b5c55;border-radius:12px;padding:10px 12px;font-size:14px;font-weight:700;display:none}
 .result.on{display:block}
 .hint{font-size:12.5px;color:var(--muted)}
+.exp-list{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.exp-row{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:12px;padding:8px 12px;background:#fbfcfd}
+.exp-name{flex:1;font-size:14px;font-weight:700;display:flex;align-items:center;gap:6px}
+.exp-name .dot{display:inline-block;width:8px;height:8px;border-radius:50%}
+.exp-name b{font-weight:700;color:var(--muted);font-size:13px}
+.exp-btns{display:flex;gap:6px}
+.btn[disabled]{opacity:.4;pointer-events:none}
 .note-head{font-size:12px;font-weight:700;color:var(--muted);margin-top:8px}
 .note-list{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
 .note-list li{position:relative;padding-inline-start:14px;font-size:13.5px;color:#475569;line-height:1.65;
@@ -185,6 +192,7 @@ label{display:block;font-size:13px;font-weight:700;margin-bottom:5px}
       <div class="menu" id="menu">
         <button id="mExportXlsx">تصدير Excel (xlsx)</button>
         <button id="mExportCsv">تصدير الحالات CSV</button>
+        <button id="mExportStage">تصدير حسب الحالة…</button>
         <button id="mExportJson">نسخة احتياطية JSON</button>
         <button id="mDemo">تحميل حالات تجريبية</button>
         <button id="mClear" style="color:#b91c1c">مسح كل البيانات</button>
@@ -1061,10 +1069,10 @@ function extraLabels(){
   });
   return order;
 }
-function exportRows(){
+function exportRows(filterFn){
   var extras = extraLabels();
   var rows = [['اسم النشاط','رقم الجوال','التقييم','عدد المراجعات','نوع النشاط','الدولة','رابط الخريطة','المرحلة','آخر ملاحظة'].concat(extras)];
-  state.leads.forEach(function(l){
+  state.leads.filter(filterFn || function(){ return true; }).forEach(function(l){
     var n = (l.notes||[]).slice(-1)[0];
     var base = [l.name, fmtPhone(l.phone, l.country), (l.rating==null?'':l.rating), (l.reviews==null?'':l.reviews), l.type||'', l.country||'', l.mapsUrl||'', stageOf(l.stage).label, n?n.text:''];
     extras.forEach(function(k){ base.push((l.extra && l.extra[k]) ? l.extra[k] : ''); });
@@ -1072,15 +1080,62 @@ function exportRows(){
   });
   return rows;
 }
-function exportCSV(){
-  var rows = exportRows();
-  var csv = '\uFEFF' + rows.map(function(r){
+function rowsToCSV(rows){
+  return '\uFEFF' + rows.map(function(r){
     return r.map(function(v){
       var s = String(v==null?'':v);
       return /[",\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s;
     }).join(',');
   }).join('\r\n');
-  download(csv, 'leads-'+new Date().toISOString().slice(0,10)+'.csv', 'text/csv;charset=utf-8');
+}
+function todayStamp(){ return new Date().toISOString().slice(0,10); }
+function exportCSV(){
+  download(rowsToCSV(exportRows()), 'leads-'+todayStamp()+'.csv', 'text/csv;charset=utf-8');
+}
+function stageRows(k){ return exportRows(function(l){ return l.stage === k; }); }
+function exportCSVStage(k){
+  var rows = stageRows(k);
+  if(rows.length < 2){ toast('ما فيه عملاء في «'+stageOf(k).label+'»'); return; }
+  download(rowsToCSV(rows), 'leads-'+k+'-'+todayStamp()+'.csv', 'text/csv;charset=utf-8');
+  toast('اتصدّر '+(rows.length-1)+' عميل — '+stageOf(k).label);
+}
+function exportXLSXStage(k){
+  var rows = stageRows(k);
+  if(rows.length < 2){ toast('ما فيه عملاء في «'+stageOf(k).label+'»'); return; }
+  loadXLSX().then(function(XLSX){
+    var ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = [{wch:28},{wch:16},{wch:10},{wch:14},{wch:18},{wch:14},{wch:46},{wch:14},{wch:40}];
+    var wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, stageOf(k).label.slice(0,28));
+    XLSX.writeFile(wb, 'leads-'+k+'-'+todayStamp()+'.xlsx');
+    toast('اتصدّر '+(rows.length-1)+' عميل — '+stageOf(k).label);
+  }).catch(function(){ toast('تعذر تحميل مكتبة الإكسل — استخدم تصدير CSV'); });
+}
+function stageTotals(){
+  var t = {}; STAGES.forEach(function(s){ t[s.k]=0; });
+  state.leads.forEach(function(l){ if(t[l.stage]!=null) t[l.stage]++; });
+  return t;
+}
+function exportStageModal(){
+  var t = stageTotals(), any = state.leads.length > 0;
+  var rows = STAGES.map(function(s){
+    var n = t[s.k]||0;
+    return '<div class="exp-row"><span class="exp-name"><i class="dot" style="background:'+s.color+'"></i>'+esc(s.label)+' <b>('+n+')</b></span>'+
+      '<span class="exp-btns">'+
+        '<button class="btn btn-ghost btn-sm" data-export-stage="'+s.k+'" data-format="csv" '+(n?'':'disabled')+'>CSV</button>'+
+        '<button class="btn btn-ghost btn-sm" data-export-stage="'+s.k+'" data-format="xlsx" '+(n?'':'disabled')+'>Excel</button>'+
+      '</span></div>';
+  }).join('');
+  openModal(
+    '<div class="modal-head"><h3 style="flex:1;font-size:18px">تصدير حسب الحالة</h3><button class="icon-btn" data-close-modal="1">✕</button></div>'+
+    '<div class="modal-body">'+
+      '<p class="hint" style="margin:0">كل حالة بتتصدّر في ملف لوحدها. الأعمدة نفس أعمدة الاستيراد، فالملف يرجع للبرنامج عادي.</p>'+
+      '<div class="exp-list">'+rows+'</div>'+
+      '<p class="hint" style="margin:4px 0 0">العدد جنب كل حالة هو كل العملاء في الحالة، مش نتيجة الفلتر اللي فوق.</p>'+
+      (any?'':'<p class="hint" style="margin:4px 0 0">ما فيه حالات لسه.</p>')+
+    '</div>'+
+    '<div class="modal-foot"><button class="btn btn-ghost" data-close-modal="1">إغلاق</button></div>'
+  );
 }
 function exportXLSX(){
   loadXLSX().then(function(XLSX){
@@ -1150,6 +1205,13 @@ document.addEventListener('click', function(e){
   if(t.id==='btnCountries'){ setView(state.view==='countries' ? 'leads' : 'countries'); return; }
   if(t.id==='btnBackLeads'){ setView('leads'); return; }
   if(t.id==='btnImport'||t.id==='btnImport2'){ importModal(); return; }
+  var expBtn = t.closest('[data-export-stage]');
+  if(expBtn){
+    var ek = expBtn.getAttribute('data-export-stage'), ef = expBtn.getAttribute('data-format');
+    if(ef === 'xlsx') exportXLSXStage(ek); else exportCSVStage(ek);
+    return;
+  }
+  if(t.id==='mExportStage'){ $('#menu').classList.remove('on'); exportStageModal(); return; }
   if(t.id==='mExportXlsx'){ exportXLSX(); $('#menu').classList.remove('on'); return; }
   if(t.id==='mExportCsv'){ exportCSV(); $('#menu').classList.remove('on'); return; }
   if(t.id==='mExportJson'){ exportJSON(); $('#menu').classList.remove('on'); return; }
