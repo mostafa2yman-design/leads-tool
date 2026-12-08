@@ -141,6 +141,11 @@ label{display:block;font-size:13px;font-weight:700;margin-bottom:5px}
 .result{background:var(--accent-soft);color:#0b5c55;border-radius:12px;padding:10px 12px;font-size:14px;font-weight:700;display:none}
 .result.on{display:block}
 .hint{font-size:12.5px;color:var(--muted)}
+.note-head{font-size:12px;font-weight:700;color:var(--muted);margin-top:8px}
+.note-list{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
+.note-list li{position:relative;padding-inline-start:13px;font-size:13px;color:#475569;line-height:1.55}
+.note-list li::before{content:'\2022';position:absolute;inset-inline-start:1px;top:0;color:var(--accent);font-weight:800}
+.note-list time{font-size:11px;color:#94a3b8;margin-inline-start:6px;white-space:nowrap}
 .menu{position:absolute;inset-inline-end:18px;top:64px;background:#fff;border:1px solid var(--line);border-radius:14px;
   box-shadow:var(--shadow);padding:6px;display:none;z-index:35;min-width:200px}
 .menu.on{display:block}
@@ -731,12 +736,21 @@ function socialChips(l){
   var more = links.length > 3 ? '<span class="chip">+'+(links.length-3)+'</span>' : '';
   return '<div class="meta">'+shown+more+'</div>';
 }
+function notesBlock(notes){
+  notes = notes || [];
+  if(!notes.length) return '<div class="hint">بدون ملاحظات</div>';
+  var items = notes.slice().reverse().map(function(n){
+    var t = String(n && n.text != null ? n.text : '').trim();
+    return '<li>' + esc(t) + (n && n.at ? '<time>' + esc(timeAgo(n.at)) + '</time>' : '') + '</li>';
+  }).join('');
+  return '<div class="note-head">الملاحظات (' + notes.length + ')</div><ul class="note-list">' + items + '</ul>';
+}
 function renderGrid(){
   var list = visible(), grid = $('#grid');
   renderResults(list.length);
   $('#empty').style.display = state.leads.length ? 'none' : 'block';
   grid.innerHTML = list.map(function(l){
-    var st = stageOf(l.stage), notes = l.notes||[], last = notes.length ? notes[notes.length-1] : null;
+    var st = stageOf(l.stage), notes = l.notes||[];
     return '<article class="card" data-open="'+l.id+'">' +
       '<div class="card-top"><h3>'+esc(l.name)+'</h3><span class="chip stage" style="background:'+st.color+'">'+st.label+'</span></div>' +
       '<div class="meta">'+(l.type?'<span class="chip">'+esc(l.type)+'</span>':'')+countryBadge(l.country)+
@@ -744,7 +758,7 @@ function renderGrid(){
         (l.reviews!=null?'<span><b>'+l.reviews+'</b> مراجعة</span>':'')+'</div>' +
       '<div class="meta"><span class="phone">'+esc(fmtPhone(l.phone, l.country)||'بدون رقم')+'</span></div>' +
       socialChips(l) +
-      (last?'<div class="hint">ملاحظة: '+esc(last.text.slice(0,70))+(last.text.length>70?'…':'')+'</div>':'<div class="hint">بدون ملاحظات</div>') +
+      notesBlock(notes) +
       '<div class="card-foot">'+stageSelect(l)+'<button class="btn btn-soft btn-sm" data-open="'+l.id+'">التفاصيل</button></div>' +
       '</article>';
   }).join('');
