@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f766e'/%3E%3Ctext x='16' y='22' font-size='18' text-anchor='middle' fill='white' font-family='sans-serif'%3EL%3C/text%3E%3C/svg%3E">
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
 :root{
   --bg:#f5f7f8; --surface:#fff; --ink:#0f172a; --muted:#5c6675; --line:#e4e8ee;
@@ -176,6 +177,11 @@ label{display:block;font-size:13px;font-weight:700;margin-bottom:5px}
   .drawer{width:100%}
   .contacts{grid-template-columns:repeat(4,1fr)}
 }
+.cloud-dot{width:8px;height:8px;border-radius:50%;background:#94a3b8;display:inline-block;flex:none}
+.cloud-dot.on{background:#059669}
+.cloud-dot.warn{background:#d97706}
+.cloud-dot.busy{background:#2563eb;animation:cloudpulse 1.1s ease-in-out infinite}
+@keyframes cloudpulse{0%,100%{opacity:1}50%{opacity:.25}}
 </style>
 </head>
 <body>
@@ -184,6 +190,11 @@ label{display:block;font-size:13px;font-weight:700;margin-bottom:5px}
     <div class="top-in">
       <div class="brand"><span class="mark">ل</span><div>ليدز<small>إدارة حالات العملاء</small></div></div>
       <div class="top-actions">
+        <button class="btn btn-ghost" id="btnCloud" title="حفظ البيانات في حسابك على Google Drive">
+          <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true" style="flex:none"><path fill="#4285F4" d="M45.1 24.5c0-1.6-.1-2.8-.4-4H24v7.3h12.1c-.2 2-1.6 5-4.5 7l-.1.2 6.5 5 .4.1c4.1-3.8 6.7-9.4 6.7-15.6"/><path fill="#34A853" d="M24 46c5.9 0 10.8-1.9 14.4-5.3l-6.9-5.3c-1.9 1.3-4.4 2.2-7.5 2.2-5.7 0-10.6-3.8-12.3-9l-.1.1-6.7 5.2-.1.1C8.4 41 15.6 46 24 46"/><path fill="#FBBC05" d="M11.7 28.6c-.5-1.4-.7-2.9-.7-4.6s.3-3.2.7-4.6v-.1l-6.8-5.3-.1.1C3 17.3 2 20.5 2 24s1 6.7 2.8 9.8l6.9-5.2"/><path fill="#EA4335" d="M24 10.4c4 0 6.8 1.7 8.4 3.2l6.1-6C34.7 4.1 29.9 2 24 2 15.6 2 8.4 7 4.8 14.1l6.9 5.3C13.4 14.2 18.3 10.4 24 10.4"/></svg>
+          <span class="cloud-dot" id="cloudDot"></span>
+          <span id="cloudLabel">تسجيل الدخول بجوجل</span>
+        </button>
         <button class="btn btn-ghost" id="btnCountries">فرص الدول</button>
         <button class="btn btn-ghost" id="btnImport">استيراد ملف</button>
         <button class="btn btn-primary" id="btnAdd">+ حالة جديدة</button>
@@ -220,7 +231,7 @@ label{display:block;font-size:13px;font-weight:700;margin-bottom:5px}
     <div class="results" id="results"></div>
     <div id="empty" class="empty" style="display:none">
       <h2>ما فيه حالات بعد</h2>
-      <p>استورد ملف الليدز (CSV أو Excel) اللي فيه: اسم النشاط، رقم الجوال، التقييم، عدد المراجعات، نوع النشاط، الدولة، ورابط الخريطة. الملف يبقى في متصفحك فقط.</p>
+      <p>استورد ملف الليدز (CSV أو Excel) اللي فيه: اسم النشاط، رقم الجوال، التقييم، عدد المراجعات، نوع النشاط، الدولة، ورابط الخريطة. الملف يبقى في متصفحك، ولو سجّلت الدخول بجوجل بيتحفظ في Drive بتاعك كمان.</p>
       <div class="row">
         <button class="btn btn-primary" id="btnImport2">استيراد ملف</button>
         <button class="btn btn-ghost" id="btnAdd2">إضافة حالة يدويًا</button>
@@ -267,6 +278,7 @@ function load(){
 }
 function save(){
   try{ localStorage.setItem(KEY, JSON.stringify({leads:state.leads, lastImport:state.lastImport, imports:state.imports})); }catch(e){ toast('تعذّر الحفظ في المتصفح'); }
+  if(typeof cloudOnLocalSave === 'function') cloudOnLocalSave();
 }
 
 function intlPhone(p, country){
@@ -1216,7 +1228,7 @@ document.addEventListener('click', function(e){
   if(t.id==='mExportCsv'){ exportCSV(); $('#menu').classList.remove('on'); return; }
   if(t.id==='mExportJson'){ exportJSON(); $('#menu').classList.remove('on'); return; }
   if(t.id==='mDemo'){ seedDemo(); $('#menu').classList.remove('on'); return; }
-  if(t.id==='mClear'){ $('#menu').classList.remove('on'); if(confirm('مسح كل الحالات من هذا المتصفح؟')){ state.leads=[]; save(); renderAll(); toast('تم المسح'); } return; }
+  if(t.id==='mClear'){ $('#menu').classList.remove('on'); var clearMsg = cloud.token ? 'مسح كل الحالات من المتصفح ومن Google Drive؟ (خُد نسخة JSON الأول لو مش متأكد)' : 'مسح كل الحالات من هذا المتصفح؟'; if(confirm(clearMsg)){ state.leads=[]; save(); renderAll(); if(cloud.token){ clearTimeout(cloud.timer); cloudWipe(); } toast(cloud.token?'تم المسح من المتصفح ومن Drive':'تم المسح'); } return; }
   if(t.id==='btnMenu'){ $('#menu').classList.toggle('on'); return; }
   if(!t.closest('#menu')){ $('#menu').classList.remove('on'); }
   var stat = t.closest('.stat');
@@ -1418,7 +1430,7 @@ function renderInsights(){
       '<button class="btn btn-ghost btn-sm" id="btnBackLeads" style="margin-inline-start:auto">رجوع للليدز</button></div>' +
     '<div class="ins-note"><b style="color:var(--ink)">إزاي تقرا الأرقام:</b> أرقام العملاء (نشاط / فيهم تليفون / عندهم موقع / ملقيناش لهم موقع) بتتحسب من ملف الليدز نفسه — استورده في البرنامج فيتحسب لوحده، أو ابعتهولي وأنا أعد العملاء وأحللهم وأحدّث الأرقام هنا. الفاضي في عمود الموقع معناه "ملقيناش له موقع في البحث" (مش تأكيد إنه مفيش موقع، ومش معناه إنه عميل متحقق أو موافق). لو لسه ما فحصتش حد اكتب في العمود "لم يُفحص" وهو مايتحسبش في العائد. أرقام السوق وسعر السوق من مصادر منشورة، ومعاها اللينك والتاريخ، ونطاق كل سعر مكتوب جنبه. العائد المتوقع تقديري — سيناريو بكسور العملاء على أساس إن سعرك نص السعر المنشور وبتحويل 5–10%، وأمثلة البيع الكاملة مكتوبة لوحده. تحويل الدولار والجنيه المصري بأسعار صرف يوم '+esc(INSIGHTS.fx.date)+' من '+esc(INSIGHTS.fx.src)+'، وبتتغير كل يوم. الأرقام بتتحدث كل شهر.</div>' +
     '<div class="icards">'+cards+'</div>' +
-    '<div class="ins-foot">الدول الجاهزة دلوقتي: السعودية، المغرب، تونس. ابعت ملف ليدز أي دولة تانية وأنا أضيفها بنفس التحليل.<br><span style="font-size:11.5px;color:var(--muted)">نسخة البرنامج: 1 ديسمبر 2026 — لو الأرقام عندك مختلفة، اعمل تحديث قوي للصفحة (Ctrl+Shift+R).</span></div>';
+    '<div class="ins-foot">الدول الجاهزة دلوقتي: السعودية، المغرب، تونس. ابعت ملف ليدز أي دولة تانية وأنا أضيفها بنفس التحليل.<br><span style="font-size:11.5px;color:var(--muted)">نسخة البرنامج: 10 ديسمبر 2026 — لو الأرقام عندك مختلفة، اعمل تحديث قوي للصفحة (Ctrl+Shift+R).</span></div>';
 }
 
 function setView(v){
@@ -1429,9 +1441,411 @@ function setView(v){
   else { leads.hidden = false; ins.hidden = true; if(btn) btn.classList.remove('btn-soft'); }
 }
 
+/* ==================== مزامنة Google Drive (اختياري) ====================
+   البرنامج بيشتغل عادي من غير تسجيل دخول. لو المستخدم سجّل الدخول بجوجل،
+   الحالات بتتحفظ في ملف واحد جوّه Drive بتاعه وبتترجع تاني على أي جهاز.
+   الصلاحية المطلوبة: drive.file — الملفات اللي البرنامج عملها بنفسه بس. */
+
+/* OAuth Client ID من مشروع Google Cloud (نوع: Web application).
+   Authorized JavaScript origins: https://mostafa2yman-design.github.io */
+var GOOGLE_CLIENT_ID = '';
+
+var CLOUD = {
+  scope: 'openid email profile https://www.googleapis.com/auth/drive.file',
+  fileName: 'leads-tool-data.json',
+  appTag: 'm2y-leads-tool',
+  wantKey: 'm2y.leads-tool.cloud',
+  idKey: 'm2y.leads-tool.clientid',
+  dirtyKey: 'm2y.leads-tool.dirty'
+};
+var cloud = { token:null, exp:0, email:'', name:'', fileId:null, webLink:'', busy:false, queued:false, timer:null, status:'off', last:0, gisPromise:null };
+var cloudSuppress = false;
+
+function cloudClientId(){
+  try{ return GOOGLE_CLIENT_ID || localStorage.getItem(CLOUD.idKey) || ''; }catch(e){ return GOOGLE_CLIENT_ID || ''; }
+}
+function cloudWanted(){ try{ return localStorage.getItem(CLOUD.wantKey) === '1'; }catch(e){ return false; } }
+function cloudSetWanted(v){ try{ if(v) localStorage.setItem(CLOUD.wantKey,'1'); else localStorage.removeItem(CLOUD.wantKey); }catch(e){} }
+function cloudSetDirty(v){ try{ if(v) localStorage.setItem(CLOUD.dirtyKey,'1'); else localStorage.removeItem(CLOUD.dirtyKey); }catch(e){} }
+function cloudIsDirty(){ try{ return localStorage.getItem(CLOUD.dirtyKey) === '1'; }catch(e){ return false; } }
+function cloudTs(l){ var t = Date.parse((l && (l.updatedAt || l.createdAt)) || ''); return isFinite(t) ? t : 0; }
+function cloudWhen(ms){ try{ return new Date(ms).toLocaleTimeString('ar-EG-u-nu-latn', {hour:'2-digit', minute:'2-digit'}); }catch(e){ return ''; } }
+
+function cloudPaint(){
+  var btn = $('#btnCloud'), lbl = $('#cloudLabel'), dot = $('#cloudDot');
+  if(!btn) return;
+  var signed = !!cloud.token, text = 'تسجيل الدخول بجوجل', cls = '';
+  if(cloud.status === 'connecting'){ text = 'جارٍ الاتصال بجوجل…'; cls = 'busy'; }
+  else if(cloud.status === 'syncing' || cloud.status === 'pending'){ text = 'جارٍ الحفظ في Drive…'; cls = 'busy'; }
+  else if(signed && cloud.status === 'error'){ text = 'المزامنة متوقفة'; cls = 'warn'; }
+  else if(signed && cloudIsDirty()){ text = 'فيه تغييرات لسه هتترفع'; cls = 'warn'; }
+  else if(signed){ text = 'محفوظ في Drive'; cls = 'on'; }
+  if(lbl) lbl.textContent = text;
+  if(dot) dot.className = 'cloud-dot' + (cls ? ' ' + cls : '');
+  btn.classList.toggle('btn-soft', signed);
+  btn.title = signed
+    ? ('Google Drive — ' + (cloud.email || '') + (cloud.last ? (' · آخر مزامنة ' + cloudWhen(cloud.last)) : ''))
+    : 'سجّل الدخول بجوجل علشان بياناتك تتحفظ في حسابك';
+}
+
+function cloudLoadGis(){
+  if(window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
+  if(cloud.gisPromise) return cloud.gisPromise;
+  cloud.gisPromise = new Promise(function(res, rej){
+    var s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client';
+    s.async = true; s.defer = true;
+    s.onload = function(){
+      var n = 0;
+      (function wait(){
+        if(window.google && google.accounts && google.accounts.oauth2) return res();
+        if(++n > 80) return rej(new Error('gis_timeout'));
+        setTimeout(wait, 100);
+      })();
+    };
+    s.onerror = function(){ rej(new Error('gis_load')); };
+    document.head.appendChild(s);
+  }).catch(function(e){ cloud.gisPromise = null; throw e; });
+  return cloud.gisPromise;
+}
+
+function cloudTokenRequest(silent){
+  return cloudLoadGis().then(function(){
+    return new Promise(function(resolve, reject){
+      var done = false, tc;
+      try{
+        tc = google.accounts.oauth2.initTokenClient({
+          client_id: cloudClientId(),
+          scope: CLOUD.scope,
+          callback: function(resp){
+            done = true;
+            if(resp && resp.access_token) resolve(resp);
+            else reject(new Error((resp && (resp.error_description || resp.error)) || 'no_token'));
+          },
+          error_callback: function(err){ if(!done){ done = true; reject(new Error((err && err.type) || 'auth_error')); } }
+        });
+      }catch(e){ return reject(e); }
+      try{ tc.requestAccessToken(silent ? {prompt:''} : {}); }catch(e){ reject(e); }
+    });
+  });
+}
+
+function cloudParseJwt(t){
+  try{
+    var p = String(t).split('.')[1].replace(/-/g,'+').replace(/_/g,'/');
+    while(p.length % 4) p += '=';
+    var json = decodeURIComponent(Array.prototype.map.call(atob(p), function(c){
+      return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
+    }).join(''));
+    return JSON.parse(json);
+  }catch(e){ return null; }
+}
+
+function cloudApi(url, opts){
+  opts = opts || {};
+  opts.headers = opts.headers || {};
+  opts.headers['Authorization'] = 'Bearer ' + cloud.token;
+  return fetch(url, opts).then(function(r){
+    if(r.ok) return r;
+    return r.text().then(function(t){
+      var e = new Error('drive ' + r.status + (t ? (' · ' + t.slice(0, 160)) : ''));
+      e.code = r.status;
+      throw e;
+    });
+  });
+}
+
+function cloudFindFile(){
+  var base = 'https://www.googleapis.com/drive/v3/files?spaces=drive&pageSize=10&fields=' +
+    encodeURIComponent('files(id,name,modifiedTime,webViewLink)');
+  var q = "name = '" + CLOUD.fileName + "' and trashed = false and appProperties has { key='app' and value='" + CLOUD.appTag + "' }";
+  return cloudApi(base + '&q=' + encodeURIComponent(q))
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      var f = (d.files || [])[0];
+      if(f) return f;
+      var q2 = "name = '" + CLOUD.fileName + "' and trashed = false";
+      return cloudApi(base + '&q=' + encodeURIComponent(q2))
+        .then(function(r){ return r.json(); })
+        .then(function(d2){ return (d2.files || [])[0] || null; });
+    })
+    .then(function(f){
+      if(f){
+        cloud.fileId = f.id;
+        cloud.webLink = f.webViewLink || ('https://drive.google.com/file/d/' + f.id + '/view');
+      }
+      return f;
+    });
+}
+
+function cloudPayload(){
+  return { app: CLOUD.appTag, version: 1, savedAt: Date.now(), leads: state.leads, lastImport: state.lastImport, imports: state.imports };
+}
+
+function cloudPush(){
+  var body = JSON.stringify(cloudPayload());
+  var fields = encodeURIComponent('id,name,modifiedTime,webViewLink');
+  if(cloud.fileId){
+    var u = 'https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(cloud.fileId) + '?uploadType=media&fields=' + fields;
+    return cloudApi(u, { method:'PATCH', headers:{ 'Content-Type':'application/json; charset=UTF-8' }, body: body })
+      .then(function(r){ return r.json(); })
+      .then(function(f){ if(f && f.webViewLink) cloud.webLink = f.webViewLink; return f; });
+  }
+  var meta = { name: CLOUD.fileName, mimeType:'application/json', description:'بيانات أداة الليدز — بتتحدث تلقائيًا من البرنامج', appProperties:{ app: CLOUD.appTag } };
+  var b = 'leads' + Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+  var mp = '--' + b + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) +
+           '\r\n--' + b + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + body +
+           '\r\n--' + b + '--';
+  var u2 = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=' + fields;
+  return cloudApi(u2, { method:'POST', headers:{ 'Content-Type':'multipart/related; boundary=' + b }, body: mp })
+    .then(function(r){ return r.json(); })
+    .then(function(f){ cloud.fileId = f.id; if(f.webViewLink) cloud.webLink = f.webViewLink; return f; });
+}
+
+/* دمج المحلي مع اللي في Drive: مفيش حالة بتضيع، والأحدث بيكسب */
+function mergeLeadSets(local, remote){
+  var out = [], byId = {}, byKey = {}, added = 0, updated = 0, needPush = false;
+  var rId = {}, rKey = {};
+  (remote || []).forEach(function(r){ rId[r.id] = 1; rKey[keyOf(r)] = 1; });
+  (local || []).forEach(function(l){
+    out.push(l); byId[l.id] = l; byKey[keyOf(l)] = l;
+    if(!rId[l.id] && !rKey[keyOf(l)]) needPush = true;
+  });
+  (remote || []).forEach(function(r){
+    var cur = byId[r.id] || byKey[keyOf(r)];
+    if(!cur){
+      out.push(r); byId[r.id] = r; byKey[keyOf(r)] = r; added++; return;
+    }
+    var a = cloudTs(r), b = cloudTs(cur);
+    if(a > b){
+      var i = out.indexOf(cur);
+      r.id = cur.id;
+      out[i] = r; byId[cur.id] = r; byKey[keyOf(r)] = r;
+      updated++;
+    } else if(b > a){
+      needPush = true;
+    }
+  });
+  return { leads: out, added: added, updated: updated, changed: (added + updated) > 0, push: needPush };
+}
+function mergeImportMaps(a, b){
+  var out = {};
+  [a, b].forEach(function(m){
+    if(!m || typeof m !== 'object') return;
+    Object.keys(m).forEach(function(k){
+      var e = m[k], cur = out[k];
+      if(!cur){ out[k] = e; return; }
+      if(((e && e.at) || 0) > ((cur && cur.at) || 0)) out[k] = e;
+    });
+  });
+  return out;
+}
+function newerOf(a, b){
+  if(!a) return b;
+  if(!b) return a;
+  return (((b && b.at) || 0) > ((a && a.at) || 0)) ? b : a;
+}
+
+function cloudAfterSync(){
+  cloud.status = 'on';
+  cloud.last = Date.now();
+  cloudSetDirty(false);
+  cloudPaint();
+}
+function cloudFail(e){
+  var code = e && e.code;
+  if(code === 401 || code === 403){
+    cloud.token = null; cloud.exp = 0; cloud.status = 'off'; cloudSetDirty(true);
+    toast('انتهت جلسة جوجل — سجّل الدخول تاني، والبيانات محفوظة في المتصفح');
+  } else {
+    cloud.status = 'error'; cloudSetDirty(true);
+    toast('تعذّرت المزامنة مع Drive — البيانات لسه محفوظة في المتصفح');
+  }
+  cloudPaint();
+}
+
+function cloudSync(reason){
+  if(!cloud.token) return Promise.resolve(false);
+  if(cloud.busy){ cloud.queued = true; return Promise.resolve(false); }
+  cloud.busy = true; cloud.status = 'syncing'; cloudPaint();
+  return cloudFindFile().then(function(f){
+    if(!f){
+      return cloudPush().then(function(){
+        cloudAfterSync();
+        if(reason === 'signin') toast('اتعمل ملف البيانات في Google Drive');
+      });
+    }
+    return cloudApi('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(cloud.fileId) + '?alt=media')
+      .then(function(r){ return r.json(); })
+      .then(function(doc){
+        var remote = (doc && Array.isArray(doc.leads)) ? doc.leads.map(function(l){ return normLead(l); }).filter(Boolean) : [];
+        var res = mergeLeadSets(state.leads, remote);
+        state.leads = res.leads;
+        state.imports = mergeImportMaps(state.imports, doc && doc.imports);
+        state.lastImport = newerOf(state.lastImport, doc && doc.lastImport);
+        cloudSuppress = true; save(); cloudSuppress = false;
+        renderAll();
+        if(res.push){
+          return cloudPush().then(function(){
+            cloudAfterSync();
+            if(res.added) toast('تم تحميل ' + res.added + ' حالة من Drive');
+            else if(res.updated) toast('تم تحديث ' + res.updated + ' حالة من Drive');
+          });
+        }
+        cloudAfterSync();
+        if(res.added) toast('تم تحميل ' + res.added + ' حالة من Drive');
+        else if(res.updated) toast('تم تحديث ' + res.updated + ' حالة من Drive');
+      });
+  }).catch(function(e){
+    cloudFail(e);
+  }).then(function(){
+    cloud.busy = false; cloudPaint();
+    if(cloud.queued){ cloud.queued = false; return cloudSync('queued'); }
+  });
+}
+
+function cloudErr(e){
+  var m = String((e && e.message) || '').toLowerCase();
+  if(m.indexOf('popup') >= 0) return 'اتقفلت نافذة تسجيل الدخول بجوجل';
+  if(m.indexOf('access_denied') >= 0) return 'ماوافقتش على صلاحية الدخول';
+  if(m.indexOf('invalid_client') >= 0) return 'الـ Client ID مش صحيح';
+  if(m.indexOf('origin') >= 0) return 'لينك البرنامج مش مضاف في Authorized origins';
+  if(m.indexOf('gis') >= 0) return 'تعذّر تحميل تسجيل الدخول بجوجل — جرّب تحديث الصفحة';
+  return 'تعذّر تسجيل الدخول بجوجل';
+}
+
+function cloudSignIn(){
+  if(!cloudClientId()){ cloudSetupModal(); return; }
+  cloud.status = 'connecting'; cloudPaint();
+  cloudTokenRequest(false).then(function(resp){
+    cloud.token = resp.access_token;
+    cloud.exp = Date.now() + ((resp.expires_in || 3600) - 90) * 1000;
+    var p = resp.id_token ? cloudParseJwt(resp.id_token) : null;
+    if(p){ cloud.email = p.email || ''; cloud.name = p.name || ''; }
+    cloudSetWanted(true); cloudPaint();
+    if(cloud.email) return;
+    return fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers:{ Authorization:'Bearer ' + cloud.token } })
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(u){ if(u){ cloud.email = u.email || ''; cloud.name = u.name || ''; cloudPaint(); } })
+      .catch(function(){});
+  }).then(function(){
+    return cloudSync('signin');
+  }).catch(function(e){
+    cloud.status = 'off'; cloud.token = null; cloudPaint();
+    toast(cloudErr(e));
+  });
+}
+
+function cloudSignOut(){
+  try{
+    if(cloud.token && window.google && google.accounts && google.accounts.oauth2){
+      google.accounts.oauth2.revoke(cloud.token, function(){});
+    }
+  }catch(e){}
+  cloud.token = null; cloud.exp = 0; cloud.email = ''; cloud.name = '';
+  cloud.fileId = null; cloud.webLink = ''; cloud.status = 'off';
+  cloudSetWanted(false); cloudSetDirty(false);
+  closeModal(); cloudPaint();
+  toast('تم تسجيل الخروج — بياناتك لسه في المتصفح');
+}
+
+function cloudPanel(){
+  var signed = !!cloud.token;
+  var link = cloud.webLink || (cloud.fileId ? ('https://drive.google.com/file/d/' + cloud.fileId + '/view') : '');
+  var body = signed
+    ? '<div class="irow"><span class="lbl">الحساب</span><b style="font-size:14px">' + esc(cloud.email || '—') + '</b></div>' +
+      '<div class="irow"><span class="lbl">آخر مزامنة</span><b style="font-size:14px">' + esc(cloud.last ? (fmtDay(cloud.last) + ' · ' + cloudWhen(cloud.last)) : 'لسه') + '</b></div>' +
+      '<div class="irow"><span class="lbl">عدد الحالات</span><b style="font-size:14px">' + state.leads.length + '</b></div>' +
+      (link ? '<div class="irow"><span class="lbl">الملف</span><a href="' + esc(link) + '" target="_blank" rel="noopener">افتحه في Drive ↗</a></div>' : '') +
+      '<p class="hint">الحالات بتتحفظ في ملف ' + esc(CLOUD.fileName) + ' جوّه Drive بتاعك، وأي تعديل هنا بيترفع تلقائيًا. البرنامج مش بيشوف غير الملف اللي عمله بنفسه.</p>'
+    : '<p class="hint">سجّل الدخول بجوجل علشان الحالات تتحفظ في Drive بتاعك وتفتحها من أي جهاز. البرنامج شغال عادي من غير تسجيل دخول، بس ساعتها البيانات في المتصفح بس.</p>' +
+      '<p class="hint">الصلاحية المطلوبة واحدة بس: إن البرنامج ينشئ ويعدّل الملفات اللي هو عمله بنفسه (drive.file) — مش بيقدر يقرأ باقي ملفاتك.</p>';
+  openModal(
+    '<div class="modal-head"><h3 style="flex:1;font-size:18px">Google Drive</h3><button class="icon-btn" data-close-modal="1">✕</button></div>' +
+    '<div class="modal-body">' + body + '</div>' +
+    '<div class="modal-foot">' +
+      (signed
+        ? '<button class="btn btn-ghost" id="cloudOut">تسجيل الخروج</button><button class="btn btn-primary" id="cloudNow">مزامنة الآن</button>'
+        : '<button class="btn btn-ghost" data-close-modal="1">إلغاء</button><button class="btn btn-primary" id="cloudIn">تسجيل الدخول بجوجل</button>') +
+    '</div>'
+  );
+  var now = $('#cloudNow');
+  if(now) now.onclick = function(){ now.disabled = true; cloudSync('manual').then(function(){ now.disabled = false; closeModal(); }); };
+  var out = $('#cloudOut'); if(out) out.onclick = cloudSignOut;
+  var inn = $('#cloudIn'); if(inn) inn.onclick = function(){ closeModal(); cloudSignIn(); };
+}
+
+function cloudSetupModal(){
+  openModal(
+    '<div class="modal-head"><h3 style="flex:1;font-size:18px">تسجيل الدخول بجوجل</h3><button class="icon-btn" data-close-modal="1">✕</button></div>' +
+    '<div class="modal-body">' +
+      '<p class="hint">تسجيل الدخول محتاج Client ID من مشروع Google Cloud بتاعك (مرة واحدة بس). لو وصلك، الصقه هنا:</p>' +
+      '<div class="field"><label>Google OAuth Client ID</label><input id="cidInput" dir="ltr" placeholder="000000-xxxx.apps.googleusercontent.com" style="text-align:left"></div>' +
+      '<p class="hint">الخطوات: مشروع جديد في Google Cloud ← فعّل Google Drive API ← شاشة الموافقة (External، وضيف إيميلك في Test users) ← Credentials ← OAuth client ID نوع Web application ← Authorized JavaScript origins: <span dir="ltr">' + esc(location.origin) + '</span></p>' +
+    '</div>' +
+    '<div class="modal-foot"><button class="btn btn-ghost" data-close-modal="1">إلغاء</button><button class="btn btn-primary" id="cidSave">حفظ وتسجيل الدخول</button></div>'
+  );
+  var btn = $('#cidSave');
+  if(btn) btn.onclick = function(){
+    var inp = $('#cidInput');
+    var v = String((inp && inp.value) || '').trim();
+    if(!v){ toast('الصق الـ Client ID'); return; }
+    try{ localStorage.setItem(CLOUD.idKey, v); }catch(e){}
+    closeModal();
+    cloudSignIn();
+  };
+}
+
+/* أي حفظ محلي: جدول رفع لـ Drive بعد ثانية ونص */
+/* مسح البيانات مع المستخدم المسجّل: بنرفع الفراغ على طول بدل ما المزامنة ترجّع القديم */
+function cloudWipe(){
+  if(!cloud.token) return Promise.resolve(false);
+  clearTimeout(cloud.timer);
+  cloud.busy = true;
+  return cloudPush().then(function(){ cloud.busy = false; cloudAfterSync(); })
+    .catch(function(e){ cloud.busy = false; cloudFail(e); });
+}
+
+function cloudOnLocalSave(){
+  if(cloudSuppress) return;
+  if(!cloud.token){ if(cloudWanted()) cloudSetDirty(true); cloudPaint(); return; }
+  cloudSetDirty(true);
+  if(cloud.status === 'on' || cloud.status === 'error') cloud.status = 'pending';
+  cloudPaint();
+  clearTimeout(cloud.timer);
+  cloud.timer = setTimeout(function(){ if(cloud.token) cloudSync('save'); }, 1500);
+}
+
+function cloudBoot(){
+  var btn = $('#btnCloud');
+  if(btn) btn.onclick = function(){
+    if(cloud.token || cloud.status === 'connecting') cloudPanel();
+    else cloudSignIn();
+  };
+  cloudPaint();
+  if(!cloudWanted() || !cloudClientId()) return;
+  cloud.status = 'connecting'; cloudPaint();
+  cloudTokenRequest(true).then(function(resp){
+    cloud.token = resp.access_token;
+    cloud.exp = Date.now() + ((resp.expires_in || 3600) - 90) * 1000;
+    var p = resp.id_token ? cloudParseJwt(resp.id_token) : null;
+    if(p){ cloud.email = p.email || ''; cloud.name = p.name || ''; }
+    return cloudSync('boot');
+  }).catch(function(){
+    cloud.status = 'off'; cloud.token = null; cloudPaint();
+  });
+}
+
+document.addEventListener('visibilitychange', function(){
+  if(document.visibilityState === 'visible' && cloud.token && !cloud.busy && (Date.now() - (cloud.last || 0)) > 45000){
+    cloudSync('focus');
+  }
+});
+
 load();
 if(!state.leads.length && location.search.indexOf('demo=1')>=0) seedDemo(true);
 renderAll();
+cloudBoot();
 </script>
 </body>
 </html>
