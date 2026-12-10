@@ -1548,8 +1548,13 @@ function cloudApi(url, opts){
   return fetch(url, opts).then(function(r){
     if(r.ok) return r;
     return r.text().then(function(t){
+      var reason = '';
+      try{
+        var j = JSON.parse(t);
+        reason = (j.error && j.error.errors && j.error.errors[0] && j.error.errors[0].reason) || (j.error && j.error.status) || '';
+      }catch(e2){}
       var e = new Error('drive ' + r.status + (t ? (' · ' + t.slice(0, 160)) : ''));
-      e.code = r.status;
+      e.code = r.status; e.reason = reason;
       throw e;
     });
   });
@@ -1647,20 +1652,30 @@ function newerOf(a, b){
 }
 
 function cloudAfterSync(){
+  cloud.err = '';
   cloud.status = 'on';
   cloud.last = Date.now();
   cloudSetDirty(false);
   cloudPaint();
 }
 function cloudFail(e){
-  var code = e && e.code;
-  if(code === 401 || code === 403){
-    cloud.token = null; cloud.exp = 0; cloud.status = 'off'; cloudSetDirty(true);
-    toast('انتهت جلسة جوجل — سجّل الدخول تاني، والبيانات محفوظة في المتصفح');
+  var code = e && e.code, reason = (e && e.reason) || '', msg = '';
+  if(code === 401){
+    cloud.token = null; cloud.exp = 0; cloud.status = 'off';
+    msg = 'انتهت جلسة جوجل — سجّل الدخول تاني، والبيانات محفوظة في المتصفح';
+  } else if(code === 403 && (reason === 'storageQuotaExceeded' || reason === 'quotaExceeded')){
+    cloud.status = 'error';
+    msg = 'مساحة Google Drive بتاعتك اتملّت — امسح ملفات أو وسّع المساحة، وبعدها اضغط "مزامنة الآن". البيانات محفوظة في المتصفح';
+  } else if(code === 403){
+    cloud.status = 'error';
+    msg = 'جوجل رفضت الكتابة في Drive — اتأكد إن Google Drive API مفعّل والصلاحية ممنوحة للحساب ده';
   } else {
-    cloud.status = 'error'; cloudSetDirty(true);
-    toast('تعذّرت المزامنة مع Drive — البيانات لسه محفوظة في المتصفح');
+    cloud.status = 'error';
+    msg = 'تعذّرت المزامنة مع Drive — البيانات لسه محفوظة في المتصفح';
   }
+  cloud.err = msg;
+  cloudSetDirty(true);
+  toast(msg);
   cloudPaint();
 }
 
@@ -1757,6 +1772,7 @@ function cloudPanel(){
       '<div class="irow"><span class="lbl">آخر مزامنة</span><b style="font-size:14px">' + esc(cloud.last ? (fmtDay(cloud.last) + ' · ' + cloudWhen(cloud.last)) : 'لسه') + '</b></div>' +
       '<div class="irow"><span class="lbl">عدد الحالات</span><b style="font-size:14px">' + state.leads.length + '</b></div>' +
       (link ? '<div class="irow"><span class="lbl">الملف</span><a href="' + esc(link) + '" target="_blank" rel="noopener">افتحه في Drive ↗</a></div>' : '') +
+      (cloud.err ? '<div class="irow" style="border-top:0"><span class="lbl">آخر محاولة</span><b style="font-size:13.5px;color:#b45309">' + esc(cloud.err) + '</b></div>' : '') +
       '<p class="hint">الحالات بتتحفظ في ملف ' + esc(CLOUD.fileName) + ' جوّه Drive بتاعك، وأي تعديل هنا بيترفع تلقائيًا. البرنامج مش بيشوف غير الملف اللي عمله بنفسه.</p>'
     : '<p class="hint">سجّل الدخول بجوجل علشان الحالات تتحفظ في Drive بتاعك وتفتحها من أي جهاز. البرنامج شغال عادي من غير تسجيل دخول، بس ساعتها البيانات في المتصفح بس.</p>' +
       '<p class="hint">الصلاحية المطلوبة واحدة بس: إن البرنامج ينشئ ويعدّل الملفات اللي هو عمله بنفسه (drive.file) — مش بيقدر يقرأ باقي ملفاتك.</p>';
@@ -1848,4 +1864,4 @@ renderAll();
 cloudBoot();
 </script>
 </body>
-  </html>
+                                  </html>
