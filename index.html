@@ -1729,6 +1729,14 @@ function cloudErr(e){
   return 'تعذّر تسجيل الدخول بجوجل';
 }
 
+function cloudFetchMe(){
+  if(!cloud.token || cloud.email) return Promise.resolve();
+  return fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers:{ Authorization:'Bearer ' + cloud.token } })
+    .then(function(r){ return r.ok ? r.json() : null; })
+    .then(function(u){ if(u){ cloud.email = u.email || ''; cloud.name = u.name || ''; cloudPaint(); } })
+    .catch(function(){});
+}
+
 function cloudSignIn(){
   if(!cloudClientId()){ cloudSetupModal(); return; }
   cloud.status = 'connecting'; cloudPaint();
@@ -1738,11 +1746,7 @@ function cloudSignIn(){
     var p = resp.id_token ? cloudParseJwt(resp.id_token) : null;
     if(p){ cloud.email = p.email || ''; cloud.name = p.name || ''; }
     cloudSetWanted(true); cloudPaint();
-    if(cloud.email) return;
-    return fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers:{ Authorization:'Bearer ' + cloud.token } })
-      .then(function(r){ return r.ok ? r.json() : null; })
-      .then(function(u){ if(u){ cloud.email = u.email || ''; cloud.name = u.name || ''; cloudPaint(); } })
-      .catch(function(){});
+    return cloudFetchMe();
   }).then(function(){
     return cloudSync('signin');
   }).catch(function(e){
@@ -1846,7 +1850,7 @@ function cloudBoot(){
     cloud.exp = Date.now() + ((resp.expires_in || 3600) - 90) * 1000;
     var p = resp.id_token ? cloudParseJwt(resp.id_token) : null;
     if(p){ cloud.email = p.email || ''; cloud.name = p.name || ''; }
-    return cloudSync('boot');
+    return cloudFetchMe().then(function(){ return cloudSync('boot'); });
   }).catch(function(){
     cloud.status = 'off'; cloud.token = null; cloudPaint();
   });
@@ -1864,4 +1868,4 @@ renderAll();
 cloudBoot();
 </script>
 </body>
-                                  </html>
+  </html>
