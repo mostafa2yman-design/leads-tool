@@ -39,10 +39,11 @@
 
 1. افتح <https://console.cloud.google.com/> واعمل مشروع جديد.
 2. فعّل Google Drive API من <https://console.cloud.google.com/apis/library/drive.googleapis.com>.
-3. من <https://console.cloud.google.com/auth/clients> اضغط "Get started" واختار نوع المستخدمين **Personal** (حسابك انت بس، ومش محتاج موافقة Google على التطبيق)، واملأ اسم التطبيق وإيميلك.
+3. من <https://console.cloud.google.com/auth/clients> اضغط "Get started" واختار نوع المستخدمين **External**، وسيب حالة النشر **Testing** وضيف إيميلك في **Test users**، واملأ اسم التطبيق وإيميلك.
 4. اعمل OAuth client من نوع **Web application**، وضيف في Authorized JavaScript origins:
    `https://mostafa2yman-design.github.io`
-5. انسخ الـ Client ID (بينتهي بـ `apps.googleusercontent.com`) وحطه في `GOOGLE_CLIENT_ID` جوّه `index.html`، أو الصقه في نافذة "تسجيل الدخول بجوجل" جوّه الأداة (بيتخزن على الجهاز ده بس).
+5. أول مرة تسجّل دخول هتظهر شاشة "Google hasn't verified this app" — اضغط Advanced ثم "Go to ليدز (unsafe)". ده طبيعي لأنه تطبيقك انت ولسه في وضع Testing.
+6. انسخ الـ Client ID (بينتهي بـ `apps.googleusercontent.com`) وحطه في `GOOGLE_CLIENT_ID` جوّه `index.html`، أو الصقه في نافذة "تسجيل الدخول بجوجل" جوّه الأداة (بيتخزن على الجهاز ده بس).
 
 ## التشغيل
 
